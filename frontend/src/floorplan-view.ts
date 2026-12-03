@@ -1,11 +1,16 @@
 import { numeric } from "./home-view";
 import { locale, messages } from "./i18n";
-import { airLevel } from "./room-lighting";
+import {
+  airLevel,
+  buildRoomLighting,
+  type RoomLighting,
+} from "./room-lighting";
 import { entityArea, resolveRoomSensors } from "./room-sensors";
 import type {
   DashboardConfig,
   FloorplanConfig,
   FloorplanFloor,
+  FloorplanItem,
   FloorplanRoom,
   HassEntity,
   HassLike,
@@ -39,17 +44,19 @@ export interface FloorBounds {
 }
 
 /**
- * The frame that shows a whole floor: its rooms and markers plus `padding`
- * meters, widened to whole meters so the grid lines up with its edges.
+ * The frame that shows a whole floor: its rooms, markers and furniture plus
+ * `padding` meters, widened to whole meters so the grid lines up with its edges.
  */
 export function floorBounds(floor: FloorplanFloor, padding = 1): FloorBounds {
   const xs = [
     ...floor.rooms.flatMap((room) => [room.x, room.x + room.width]),
     ...floor.markers.map((marker) => marker.x),
+    ...(floor.items ?? []).map((item) => item.x),
   ];
   const ys = [
     ...floor.rooms.flatMap((room) => [room.y, room.y + room.height]),
     ...floor.markers.map((marker) => marker.y),
+    ...(floor.items ?? []).map((item) => item.y),
   ];
   if (!xs.length)
     return { minX: 0, minY: 0, maxX: 10, maxY: 8, width: 10, height: 8 };
@@ -80,6 +87,55 @@ export function frameSize(bounds: FloorBounds, maxHeight: string) {
   return {
     aspectRatio: `${bounds.width} / ${bounds.height}`,
     maxWidth: `calc(${maxHeight} * ${bounds.width / bounds.height})`,
+  };
+}
+
+export type IsoPoint = [x: number, y: number];
+
+/**
+ * Where a point in meters lands in the isometric drawing, `z` drawing units
+ * above the floor. One meter runs 33.5 units across and 18.8 down.
+ */
+export function isoPoint(x: number, y: number, z = 0): IsoPoint {
+  const round = (value: number) => Math.round(value * 10) / 10;
+  return [round((x - y) * 33.5), round((x + y) * 18.8 - z)];
+}
+
+export interface IsoFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The viewBox around a floor, with room for its walls, plinth and furniture. */
+export function isoFrame(bounds: FloorBounds): IsoFrame {
+  const left = isoPoint(bounds.minX, bounds.maxY)[0] - 48;
+  const right = isoPoint(bounds.maxX, bounds.minY)[0] + 48;
+  const top = isoPoint(bounds.minX, bounds.minY)[1] - 80;
+  const bottom = isoPoint(bounds.maxX, bounds.maxY)[1] + 36;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+export const exteriorWall = { height: 28, thickness: 0.24 };
+export const partitionWall = { height: 15, thickness: 0.14 };
+
+type Rect = Pick<FloorplanRoom, "x" | "y" | "width" | "height">;
+
+/**
+ * A room's two back walls. One that another room stands behind is a low
+ * partition, so it hides little of that room.
+ */
+export function backWalls(rooms: readonly Rect[], room: Rect) {
+  const behind = (strip: Rect) =>
+    rooms.some((other) => other !== room && overlaps(strip, other));
+  return {
+    left: behind({ x: room.x - 0.3, y: room.y, width: 0.3, height: room.height })
+      ? partitionWall
+      : exteriorWall,
+    top: behind({ x: room.x, y: room.y - 0.3, width: room.width, height: 0.3 })
+      ? partitionWall
+      : exteriorWall,
   };
 }
 
@@ -220,7 +276,7 @@ export function normalizeFloorplan(
     ? pruneMissingFloorplanAreas(floorplan, areas)
     : floorplan;
   return {
-    floors: cleaned.floors.map((floor, index) => ({
+    floors: cleaned.floors.map(({ items, ...floor }, index) => ({
       ...floor,
       name: floor.name.trim().slice(0, 100) || t.floorplanNewFloor(index + 1),
       rooms: floor.rooms.map(({ label, ...room }) => {
@@ -241,6 +297,13 @@ export function normalizeFloorplan(
         x: clampCoordinate(marker.x),
         y: clampCoordinate(marker.y),
       })),
+      ...(items?.length && {
+        items: items.map((item) => ({
+          ...item,
+          x: clampCoordinate(item.x),
+          y: clampCoordinate(item.y),
+        })),
+      }),
     })),
   };
 }
@@ -378,6 +441,10 @@ export interface FloorplanRoomView {
   motion: boolean;
   /** Open doors and windows plus sensors that see motion. */
   alerts: number;
+  /** The room's main light and scenes; null without a group or a single light. */
+  lighting: RoomLighting | null;
+  /** What a tap on the room runs to switch its lights; empty without lights. */
+  toggle: ServiceAction[];
 }
 
 export interface FloorplanMarkerView {
@@ -401,8 +468,11 @@ export interface FloorplanFloorView {
   id: string;
   name: string;
   bounds: FloorBounds;
+  /** The isometric drawing's viewBox. */
+  frame: IsoFrame;
   rooms: FloorplanRoomView[];
   markers: FloorplanMarkerView[];
+  items: FloorplanItem[];
 }
 
 export interface FloorplanView {
@@ -415,9 +485,12 @@ const shown = (hass: HassLike, id: string) =>
 const entityName = (hass: HassLike, id: string): string =>
   hass.states[id]?.attributes.friendly_name ?? hass.entities[id]?.name ?? id;
 
+const noControllers: ReadonlySet<string> = new Set();
+
 export function buildFloorplanView(
   hass: HassLike,
   config: DashboardConfig,
+  controllers: ReadonlySet<string> = noControllers,
   floorplanOverride?: FloorplanConfig | null,
 ): FloorplanView {
   const t = messages(hass.language);
@@ -453,6 +526,8 @@ export function buildFloorplanView(
         open: 0,
         motion: false,
         alerts: 0,
+        lighting: null,
+        toggle: [],
       };
     const [temperature, humidity, co2] = resolveRoomSensors(
       hass,
@@ -484,6 +559,13 @@ export function buildFloorplanView(
     const motion = sensors.filter(
       (entity) => markerKind(entity.entity_id, entity) === "motion",
     ).length;
+    const lighting = buildRoomLighting(hass, area.area_id, controllers);
+    const usable = counted.filter(
+      (entity) => !["unavailable", "unknown"].includes(entity.state),
+    );
+    // Without a group, toggling only the lamps that are on turns the room off,
+    // and toggling them all turns it on.
+    const lit = usable.filter((entity) => entity.state === "on");
     return {
       ...base,
       temperature:
@@ -500,6 +582,17 @@ export function buildFloorplanView(
       open,
       motion: motion > 0,
       alerts: open + motion,
+      lighting,
+      toggle: lighting
+        ? lighting.available
+          ? [lighting.toggle]
+          : []
+        : (lit.length ? lit : usable).map((entity) => ({
+            domain: "light",
+            service: "toggle",
+            entityId: entity.entity_id,
+            label: entityName(hass, entity.entity_id),
+          })),
     };
   };
 
@@ -586,10 +679,12 @@ export function buildFloorplanView(
       id: floor.id,
       name: floor.name,
       bounds: floorBounds(floor),
+      frame: isoFrame(floorBounds(floor, 0)),
       rooms: floor.rooms.map(room),
       markers: floor.markers.map(({ entity_id, x, y }) =>
         marker(entity_id, x, y),
       ),
+      items: floor.items ?? [],
     })) ?? [],
   };
 }

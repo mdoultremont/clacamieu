@@ -43,6 +43,7 @@ MAX_NAME_LENGTH = 100
 MAX_FLOORS = 20
 MAX_FLOOR_ROOMS = 200
 MAX_FLOOR_MARKERS = 500
+MAX_FLOOR_ITEMS = 500
 MAX_ID_LENGTH = 100
 MAX_COORDINATE = 200.0
 MIN_ROOM_SIDE = 0.5
@@ -204,6 +205,26 @@ FLOORPLAN_MARKER_SCHEMA = vol.Schema(
         vol.Required("y"): _POSITION,
     }
 )
+FLOORPLAN_ITEM_KINDS = (
+    "sofa",
+    "coffee_table",
+    "dining_table",
+    "bed",
+    "desk",
+    "kitchen_island",
+    "monstera",
+    "pilea",
+    "rug",
+)
+FLOORPLAN_ITEM_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): _ID,
+        vol.Required("kind"): vol.In(FLOORPLAN_ITEM_KINDS),
+        vol.Required("x"): _POSITION,
+        vol.Required("y"): _POSITION,
+        vol.Optional("flip"): bool,
+    }
+)
 FLOOR_SCHEMA = vol.Schema(
     {
         vol.Required("id"): _ID,
@@ -215,6 +236,9 @@ FLOOR_SCHEMA = vol.Schema(
             [FLOORPLAN_MARKER_SCHEMA],
             vol.Length(max=MAX_FLOOR_MARKERS),
             _unique("entity_id"),
+        ),
+        vol.Optional("items"): vol.All(
+            [FLOORPLAN_ITEM_SCHEMA], vol.Length(max=MAX_FLOOR_ITEMS), _unique("id")
         ),
     }
 )

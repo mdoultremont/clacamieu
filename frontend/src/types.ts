@@ -127,11 +127,35 @@ export interface FloorplanMarker {
   y: number;
 }
 
+export const floorplanItemKinds = [
+  "sofa",
+  "coffee_table",
+  "dining_table",
+  "bed",
+  "desk",
+  "kitchen_island",
+  "monstera",
+  "pilea",
+  "rug",
+] as const;
+export type FloorplanItemKind = (typeof floorplanItemKinds)[number];
+
+/** A piece of furniture or decor, centered on a point in meters. */
+export interface FloorplanItem {
+  id: string;
+  kind: FloorplanItemKind;
+  x: number;
+  y: number;
+  /** Mirrored left to right on the plan. */
+  flip?: boolean;
+}
+
 export interface FloorplanFloor {
   id: string;
   name: string;
   rooms: FloorplanRoom[];
   markers: FloorplanMarker[];
+  items?: FloorplanItem[];
 }
 
 export interface FloorplanConfig {

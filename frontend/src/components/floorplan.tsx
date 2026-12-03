@@ -1,13 +1,20 @@
-import { DoorOpen, Map as MapIcon, Pencil, ZoomOut } from "lucide-react";
-import { useId, useRef, useState, type CSSProperties } from "react";
-import { cn } from "cn";
 import {
+  ArrowRight,
+  DoorOpen,
+  Map as MapIcon,
+  Pencil,
+  Power,
+  ZoomOut,
+} from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { cn } from "cn";
+import lampSprite from "../assets/floorplan/lamp.webp";
+import {
+  backWalls,
   buildFloorplanView,
   defaultFloorplan,
   floorplanLayers,
-  formatMeters,
-  frameRect,
-  frameSize,
+  isoPoint,
   markerLayer,
   roomAt,
   thermalTint,
@@ -20,12 +27,14 @@ import { messages } from "../i18n";
 import type {
   DashboardConfig,
   FloorplanConfig,
+  FloorplanItem,
   HassLike,
   ServiceAction,
 } from "../types";
 import { BackLink } from "./back-link";
 import { FloorplanEditor } from "./floorplan-editor";
 import { markerIcons } from "./floorplan-icons";
+import { FloorplanItemArt, points } from "./floorplan-items";
 import { RouteLink } from "./route-link";
 import { Tray } from "./tray";
 import { Button } from "./ui/button";
@@ -37,6 +46,7 @@ type Act = (action: ServiceAction) => Promise<boolean>;
 export function Floorplan({
   hass,
   config,
+  controllers,
   busy,
   error,
   onAction,
@@ -44,6 +54,8 @@ export function Floorplan({
 }: {
   hass: HassLike;
   config: DashboardConfig;
+  /** The scripts that run a room's lighting, from `lightingControllers`. */
+  controllers: ReadonlySet<string>;
   busy: boolean;
   error: string | null;
   onAction: Act;
@@ -59,6 +71,7 @@ export function Floorplan({
       <FloorplanEditor
         hass={hass}
         config={config}
+        controllers={controllers}
         initial={draft}
         initialFloorId={floorId}
         onCancel={() => setDraft(null)}
@@ -68,7 +81,7 @@ export function Floorplan({
         }}
       />
     );
-  const view = buildFloorplanView(hass, config);
+  const view = buildFloorplanView(hass, config, controllers);
   const floor =
     view.floors.find((entry) => entry.id === floorId) ?? view.floors[0];
   return (
@@ -181,24 +194,32 @@ function roomTone(room: FloorplanRoomView): "open" | "motion" | null {
   return room.open ? "open" : room.motion ? "motion" : null;
 }
 
-function roomFill(room: FloorplanRoomView, layer: FloorplanLayer): string {
+function floorFill(
+  room: FloorplanRoomView,
+  index: number,
+  layer: FloorplanLayer,
+): string {
+  const base = `var(--plan-floor-${(index % 3) + 1})`;
   const tint = (color: string, percent: number) =>
-    `color-mix(in oklab, ${color} ${percent}%, var(--card))`;
+    `color-mix(in oklab, ${color} ${percent}%, ${base})`;
   if (layer === "climate") {
     const thermal = thermalTint(room.temperature?.value ?? null);
     if (thermal)
       return tint(
         thermalColors[thermal.tone],
-        Math.round(6 + 26 * thermal.strength),
+        Math.round(10 + 40 * thermal.strength),
       );
   }
   if (layer === "security") {
     const tone = roomTone(room);
-    if (tone === "open") return tint("var(--destructive)", 16);
-    if (tone === "motion") return tint("var(--air-fair)", 20);
+    if (tone === "open") return tint("var(--destructive)", 30);
+    if (tone === "motion") return tint("var(--air-fair)", 34);
   }
-  return "var(--card)";
+  return base;
 }
+
+type Mood = "lit" | "unlit" | "neutral";
+type Lamp = FloorplanMarkerView & { brightness: number };
 
 function FloorCanvas({
   floor,
@@ -216,261 +237,701 @@ function FloorCanvas({
   const t = messages(language);
   const ref = useRef<HTMLDivElement>(null);
   const [resets, setResets] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const zoom = useMapZoom(ref, true, `${floor.id}:${resets}`);
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const { bounds } = floor;
-  const markers = floor.markers.filter(
-    (marker) => (markerLayer[marker.kind] ?? layer) === layer,
-  );
-  const glows =
+  const { frame } = floor;
+  const selected =
+    floor.rooms.find((room) => room.id === selectedId) ?? floor.rooms[0];
+  const place = (x: number, y: number) => {
+    const [px, py] = isoPoint(x, y);
+    return {
+      left: `${((px - frame.x) / frame.width) * 100}%`,
+      top: `${((py - frame.y) / frame.height) * 100}%`,
+    };
+  };
+  const inRoom = <T extends { x: number; y: number }>(
+    entries: readonly T[],
+    room: FloorplanRoomView | null,
+  ) =>
+    entries.filter((entry) => roomAt(floor.rooms, entry.x, entry.y) === room);
+  const lamps =
     layer === "lights"
-      ? floor.markers.flatMap((marker, index) =>
-          marker.kind === "light" && marker.active && marker.brightness
-            ? [{ marker, index, brightness: marker.brightness }]
+      ? floor.markers.flatMap((marker): Lamp[] =>
+          marker.kind === "light"
+            ? [{ ...marker, brightness: marker.brightness ?? 0 }]
             : [],
         )
       : [];
+  const markers = floor.markers.filter(
+    (marker) =>
+      marker.kind !== "light" &&
+      (markerLayer[marker.kind] ?? layer) === layer,
+  );
+  async function toggle(room: FloorplanRoomView) {
+    for (const action of room.toggle) if (!(await onAction(action))) return;
+  }
+  function pick(room: FloorplanRoomView) {
+    setSelectedId(room.id);
+    if (layer === "lights" && !busy) void toggle(room);
+  }
+  // Back rooms are painted first, so a nearer wall covers what stands behind it.
+  const ordered = floor.rooms
+    .map((room, index) => ({ room, index }))
+    .sort((a, b) => a.room.x + a.room.y - (b.room.x + b.room.y));
   return (
-    <Tray>
-      <div
-        ref={ref}
-        className="tray-card relative overflow-hidden bg-muted/60 select-none"
-        style={{ touchAction: zoom.scale > 1 ? "none" : "pan-y" }}
-      >
+    <>
+      <Tray>
         <div
-          className="origin-top-left"
-          style={{
-            transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
-          }}
+          ref={ref}
+          className="tray-card plan-scene relative overflow-hidden select-none"
+          style={{ touchAction: zoom.scale > 1 ? "none" : "pan-y" }}
         >
-          <div className="relative mx-auto w-full" style={frameSize(bounds, "70dvh")}>
-            <svg
-              role="img"
-              aria-label={floor.name}
-              viewBox={`${bounds.minX} ${bounds.minY} ${bounds.width} ${bounds.height}`}
-              className="absolute inset-0 size-full"
+          <div
+            className="origin-top-left"
+            style={{
+              transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
+            }}
+          >
+            <div
+              className="relative mx-auto w-full"
+              style={{
+                aspectRatio: `${frame.width} / ${frame.height}`,
+                maxWidth: `calc(70dvh * ${frame.width / frame.height})`,
+              }}
             >
-              <defs>
-                {floor.rooms.map((room, index) => (
-                  <clipPath key={room.id} id={`${id}-room-${index}`}>
-                    <rect
-                      x={room.x}
-                      y={room.y}
-                      width={room.width}
-                      height={room.height}
-                    />
-                  </clipPath>
-                ))}
-                {glows.map(({ marker, index, brightness }) => (
-                  <radialGradient key={marker.entityId} id={`${id}-glow-${index}`}>
-                    <stop
-                      offset="0"
-                      stopColor={marker.lightColor ?? undefined}
-                      stopOpacity={0.3 + 0.5 * brightness}
-                    />
-                    <stop
-                      offset="1"
-                      stopColor={marker.lightColor ?? undefined}
-                      stopOpacity="0"
-                    />
-                  </radialGradient>
-                ))}
-              </defs>
-              {floor.rooms.map((room) => (
-                <rect
-                  key={room.id}
-                  x={room.x}
-                  y={room.y}
-                  width={room.width}
-                  height={room.height}
-                  fill={roomFill(room, layer)}
-                />
-              ))}
-              {glows.map(({ marker, index, brightness }) => {
-                const room = roomAt(floor.rooms, marker.x, marker.y);
-                return (
-                  <circle
-                    key={marker.entityId}
-                    data-glow={marker.entityId}
-                    cx={marker.x}
-                    cy={marker.y}
-                    r={1.5 + 2.5 * brightness}
-                    fill={`url(#${id}-glow-${index})`}
-                    // A wall stops the light, so the glow stays in its room.
-                    clipPath={
-                      room
-                        ? `url(#${id}-room-${floor.rooms.indexOf(room)})`
-                        : undefined
-                    }
-                  />
-                );
-              })}
-              {floor.rooms.map((room) => {
-                const tone = layer === "security" ? roomTone(room) : null;
-                return (
-                  <rect
-                    key={room.id}
-                    x={room.x}
-                    y={room.y}
-                    width={room.width}
-                    height={room.height}
-                    fill="none"
-                    stroke={
-                      tone === "open"
-                        ? "var(--destructive)"
-                        : tone === "motion"
-                          ? "var(--air-fair)"
-                          : "var(--foreground)"
-                    }
-                    strokeOpacity={tone ? 1 : 0.75}
-                    strokeWidth="2"
-                    strokeLinejoin="miter"
-                    vectorEffect="non-scaling-stroke"
-                    shapeRendering="crispEdges"
-                  />
-                );
-              })}
-            </svg>
-            {floor.rooms.map((room) => (
-              <div
-                key={room.id}
-                className="pointer-events-none absolute"
-                style={frameRect(bounds, room)}
+              <svg
+                role="img"
+                aria-label={floor.name}
+                viewBox={`${frame.x} ${frame.y} ${frame.width} ${frame.height}`}
+                className="absolute inset-0 size-full"
               >
+                <defs>
+                  <filter
+                    id={`${id}-soft`}
+                    x="-40%"
+                    y="-40%"
+                    width="180%"
+                    height="180%"
+                  >
+                    <feGaussianBlur stdDeviation="5" />
+                  </filter>
+                  {lamps.map(
+                    (lamp, index) =>
+                      lamp.brightness > 0 && (
+                        <radialGradient
+                          key={lamp.entityId}
+                          id={`${id}-glow-${index}`}
+                        >
+                          {[
+                            [0, 1],
+                            [0.55, 0.42],
+                            [1, 0],
+                          ].map(([offset, share]) => (
+                            <stop
+                              key={offset}
+                              offset={offset}
+                              stopColor={lamp.lightColor ?? undefined}
+                              stopOpacity={
+                                Math.round(
+                                  (0.3 + 0.5 * lamp.brightness) * share * 100,
+                                ) / 100
+                              }
+                            />
+                          ))}
+                        </radialGradient>
+                      ),
+                  )}
+                </defs>
+                {ordered.map(({ room }) => (
+                  <polygon
+                    key={room.id}
+                    points={points([
+                      isoPoint(room.x + 0.3, room.y + 0.3, -17),
+                      isoPoint(room.x + room.width + 0.4, room.y + 0.3, -17),
+                      isoPoint(
+                        room.x + room.width + 0.4,
+                        room.y + room.height + 0.4,
+                        -17,
+                      ),
+                      isoPoint(room.x + 0.3, room.y + room.height + 0.4, -17),
+                    ])}
+                    fill="var(--plan-shadow)"
+                    filter={`url(#${id}-soft)`}
+                  />
+                ))}
+                {ordered.map(({ room, index }) => {
+                  const roomLamps = inRoom(lamps, room);
+                  return (
+                    <RoomScene
+                      key={room.id}
+                      id={id}
+                      room={room}
+                      index={index}
+                      rooms={floor.rooms}
+                      layer={layer}
+                      selected={room === selected}
+                      mood={
+                        layer !== "lights"
+                          ? "neutral"
+                          : room.lightsOn > 0 ||
+                              room.lighting?.on ||
+                              roomLamps.some((lamp) => lamp.brightness > 0)
+                            ? "lit"
+                            : "unlit"
+                      }
+                      lamps={roomLamps}
+                      glowId={(lamp) => `${id}-glow-${lamps.indexOf(lamp)}`}
+                      items={inRoom(floor.items, room)}
+                      onPick={() => pick(room)}
+                    />
+                  );
+                })}
+                <Standing
+                  id={id}
+                  mood="neutral"
+                  lamps={inRoom(lamps, null)}
+                  glowId={(lamp) => `${id}-glow-${lamps.indexOf(lamp)}`}
+                  items={inRoom(floor.items, null)}
+                />
+              </svg>
+              {floor.rooms.map((room) => (
                 <div
-                  className="flex origin-top-left flex-col items-center justify-center gap-0.5 overflow-hidden p-1 text-center"
-                  // The zoom is undone on the text, so a closer look fits more of it.
+                  key={room.id}
+                  className="absolute"
                   style={{
-                    width: `${zoom.scale * 100}%`,
-                    height: `${zoom.scale * 100}%`,
-                    transform: `scale(${1 / zoom.scale})`,
+                    // Near the front edge, clear of what stands in the room.
+                    ...place(
+                      room.x + room.width * 0.52,
+                      room.y + Math.max(room.height / 2, room.height - 0.55),
+                    ),
+                    // The zoom is undone on the text, so a closer look keeps it sharp.
+                    transform: `translate(-50%, -50%) scale(${1 / zoom.scale})`,
                   }}
                 >
-                  <RoomLabel room={room} layer={layer} language={language} />
+                  <RoomPill
+                    room={room}
+                    layer={layer}
+                    language={language}
+                    selected={room === selected}
+                    onPick={() => pick(room)}
+                  />
                 </div>
-              </div>
-            ))}
-            {markers.map((marker) => (
-              <div
-                key={marker.entityId}
-                className="absolute"
-                style={{
-                  left: `${((marker.x - bounds.minX) / bounds.width) * 100}%`,
-                  top: `${((marker.y - bounds.minY) / bounds.height) * 100}%`,
-                  transform: `translate(-50%, -50%) scale(${1 / zoom.scale})`,
-                }}
+              ))}
+              {markers.map((marker) => (
+                <div
+                  key={marker.entityId}
+                  className="absolute"
+                  style={{
+                    ...place(marker.x, marker.y),
+                    transform: `translate(-50%, -50%) scale(${1 / zoom.scale})`,
+                  }}
+                >
+                  <Marker
+                    marker={marker}
+                    language={language}
+                    busy={busy}
+                    onAction={onAction}
+                  />
+                </div>
+              ))}
+              {!floor.rooms.length && !floor.markers.length && (
+                <p className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-muted-foreground">
+                  {t.floorplanEmptyFloor}
+                </p>
+              )}
+            </div>
+          </div>
+          {zoom.scale > 1 && (
+            // The panel's button rule sets its own position, so a wrapper places it.
+            <div className="absolute top-2 right-2">
+              <Button
+                variant="secondary"
+                size="icon"
+                className="rounded-full shadow-sm"
+                aria-label={t.floorplanResetZoom}
+                title={t.floorplanResetZoom}
+                onClick={() => setResets((count) => count + 1)}
               >
-                <Marker
-                  marker={marker}
-                  language={language}
-                  busy={busy}
-                  onAction={onAction}
-                />
-              </div>
-            ))}
-            {!floor.rooms.length && !floor.markers.length && (
-              <p className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-muted-foreground">
-                {t.floorplanEmptyFloor}
-              </p>
-            )}
-          </div>
+                <ZoomOut />
+              </Button>
+            </div>
+          )}
         </div>
-        {zoom.scale > 1 && (
-          // The panel's button rule sets its own position, so a wrapper places it.
-          <div className="absolute top-2 right-2">
-            <Button
-              variant="secondary"
-              size="icon"
-              className="rounded-full shadow-sm"
-              aria-label={t.floorplanResetZoom}
-              title={t.floorplanResetZoom}
-              onClick={() => setResets((count) => count + 1)}
-            >
-              <ZoomOut />
-            </Button>
-          </div>
-        )}
-      </div>
-    </Tray>
+      </Tray>
+      {selected && (
+        <RoomDock
+          room={selected}
+          layer={layer}
+          language={language}
+          busy={busy}
+          onToggle={() => toggle(selected)}
+          onAction={onAction}
+        />
+      )}
+    </>
+  );
+}
+
+const objectFilter = (mood: Mood) => ({ filter: `var(--plan-object-${mood})` });
+
+function RoomScene({
+  id,
+  room,
+  index,
+  rooms,
+  layer,
+  selected,
+  mood,
+  lamps,
+  glowId,
+  items,
+  onPick,
+}: {
+  id: string;
+  room: FloorplanRoomView;
+  index: number;
+  rooms: FloorplanRoomView[];
+  layer: FloorplanLayer;
+  selected: boolean;
+  mood: Mood;
+  lamps: Lamp[];
+  glowId: (lamp: Lamp) => string;
+  items: FloorplanItem[];
+  onPick: () => void;
+}) {
+  const { x, y } = room;
+  const right = x + room.width;
+  const front = y + room.height;
+  const walls = backWalls(rooms, room);
+  const corner = (px: number, py: number, z = 0) => isoPoint(px, py, z);
+  const floor = [corner(x, y), corner(right, y), corner(right, front), corner(x, front)];
+  // The wall along the room's left edge, lit from the side, and the one along
+  // its top edge.
+  const left = [
+    corner(x, y),
+    corner(x, front),
+    corner(x, front, walls.left.height),
+    corner(x, y, walls.left.height),
+  ];
+  const top = [
+    corner(x, y),
+    corner(right, y),
+    corner(right, y, walls.top.height),
+    corner(x, y, walls.top.height),
+  ];
+  const leftOut = x - walls.left.thickness;
+  const topOut = y - walls.top.thickness;
+  const caps = [
+    [
+      corner(leftOut, topOut, walls.left.height),
+      corner(x, y, walls.left.height),
+      corner(x, front, walls.left.height),
+      corner(leftOut, front, walls.left.height),
+    ],
+    [
+      corner(leftOut, topOut, walls.top.height),
+      corner(right, topOut, walls.top.height),
+      corner(right, y, walls.top.height),
+      corner(x, y, walls.top.height),
+    ],
+  ];
+  const ends = [
+    [
+      corner(leftOut, front, walls.left.height),
+      corner(x, front, walls.left.height),
+      corner(x, front),
+      corner(leftOut, front),
+    ],
+    [
+      corner(right, topOut, walls.top.height),
+      corner(right, y, walls.top.height),
+      corner(right, y),
+      corner(right, topOut),
+    ],
+  ];
+  const tone = layer === "security" ? roomTone(room) : null;
+  const clip = (surface: string) => `${id}-${surface}-${index}`;
+  return (
+    <g data-room={room.id} className="cursor-pointer" onClick={onPick}>
+      <defs>
+        <clipPath id={clip("floor")}>
+          <polygon points={points(floor)} />
+        </clipPath>
+        <clipPath id={clip("left")}>
+          <polygon points={points(left)} />
+        </clipPath>
+        <clipPath id={clip("top")}>
+          <polygon points={points(top)} />
+        </clipPath>
+      </defs>
+      <polygon
+        points={points([
+          floor[3],
+          floor[2],
+          corner(right, front, -12),
+          corner(x, front, -12),
+        ])}
+        fill="var(--plan-plinth-light)"
+      />
+      <polygon
+        points={points([
+          floor[1],
+          floor[2],
+          corner(right, front, -12),
+          corner(right, y, -12),
+        ])}
+        fill="var(--plan-plinth-dark)"
+      />
+      <polygon
+        data-wall="left"
+        data-height={walls.left.height}
+        points={points(left)}
+        fill="var(--plan-wall-light)"
+      />
+      <polygon
+        data-wall="top"
+        data-height={walls.top.height}
+        points={points(top)}
+        fill="var(--plan-wall-dark)"
+      />
+      <polygon
+        data-floor={room.id}
+        points={points(floor)}
+        fill={floorFill(room, index, layer)}
+      />
+      <polygon
+        points={points([floor[0], floor[3], corner(x + 0.35, front), corner(x + 0.35, y)])}
+        fill="var(--plan-occlusion)"
+      />
+      <polygon
+        points={points([floor[0], floor[1], corner(right, y + 0.35), corner(x, y + 0.35)])}
+        fill="var(--plan-occlusion)"
+      />
+      {ends.map((end, side) => (
+        <polygon key={side} points={points(end)} fill="var(--plan-wall-end)" />
+      ))}
+      {caps.map((cap, side) => (
+        <polygon key={side} points={points(cap)} fill="var(--plan-wall-cap)" />
+      ))}
+      <polygon
+        points={points([
+          left[3],
+          left[1],
+          floor[3],
+          floor[2],
+          floor[1],
+          top[2],
+          top[3],
+          caps[1][1],
+          caps[1][0],
+          caps[0][0],
+          caps[0][3],
+          left[2],
+        ])}
+        fill={`var(--plan-shade-${mood})`}
+        style={{ transition: "fill 240ms" }}
+      />
+      <g style={{ opacity: "var(--plan-glow)" }}>
+        {lamps.map((lamp) => {
+          if (!lamp.brightness) return null;
+          // The light reaches further the brighter it burns.
+          const reach = 1.5 + 2.5 * lamp.brightness;
+          const [cx, cy] = corner(lamp.x, lamp.y);
+          const wash = (distance: number) =>
+            Math.round(Math.min(1, Math.max(0.2, 1 - distance / (reach * 1.3))) * 100) / 100;
+          const onLeft = corner(x, lamp.y, walls.left.height * 0.45);
+          const onTop = corner(lamp.x, y, walls.top.height * 0.45);
+          const fill = `url(#${glowId(lamp)})`;
+          return (
+            <g key={lamp.entityId}>
+              <ellipse
+                data-glow={lamp.entityId}
+                data-surface="floor"
+                cx={cx}
+                cy={cy}
+                rx={Math.round(reach * 40)}
+                ry={Math.round(reach * 22.5)}
+                fill={fill}
+                clipPath={`url(#${clip("floor")})`}
+              />
+              <ellipse
+                data-glow={lamp.entityId}
+                data-surface="left"
+                cx={onLeft[0]}
+                cy={onLeft[1]}
+                rx={Math.round(reach * 30)}
+                ry={Math.round(walls.left.height * 1.3)}
+                fill={fill}
+                opacity={wash(lamp.x - x)}
+                clipPath={`url(#${clip("left")})`}
+              />
+              <ellipse
+                data-glow={lamp.entityId}
+                data-surface="top"
+                cx={onTop[0]}
+                cy={onTop[1]}
+                rx={Math.round(reach * 30)}
+                ry={Math.round(walls.top.height * 1.3)}
+                fill={fill}
+                opacity={wash(lamp.y - y)}
+                clipPath={`url(#${clip("top")})`}
+              />
+            </g>
+          );
+        })}
+      </g>
+      {(selected || tone) && (
+        <polygon
+          data-outline={tone ?? "selected"}
+          points={points(floor)}
+          fill="none"
+          stroke={
+            tone === "open"
+              ? "var(--destructive)"
+              : tone === "motion"
+                ? "var(--air-fair)"
+                : "var(--plan-select)"
+          }
+          strokeOpacity={tone ? 1 : 0.75}
+          strokeWidth="2"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
+      <Standing id={id} mood={mood} lamps={lamps} glowId={glowId} items={items} />
+    </g>
+  );
+}
+
+/** Furniture and lamps, the ones further back painted first. */
+function Standing({
+  id,
+  mood,
+  lamps,
+  glowId,
+  items,
+}: {
+  id: string;
+  mood: Mood;
+  lamps: Lamp[];
+  glowId: (lamp: Lamp) => string;
+  items: FloorplanItem[];
+}) {
+  const depth = (entry: { x: number; y: number }) => entry.x + entry.y;
+  const standing = [
+    ...items.map((item) => ({
+      key: `item:${item.id}`,
+      // A rug lies under everything else.
+      depth: item.kind === "rug" ? -Infinity : depth(item),
+      node: <FloorplanItemArt item={item} />,
+    })),
+    ...lamps.map((lamp) => ({
+      key: `lamp:${lamp.entityId}`,
+      depth: depth(lamp),
+      node: <LampArt id={id} lamp={lamp} glow={glowId(lamp)} />,
+    })),
+  ].sort((a, b) => a.depth - b.depth);
+  return (
+    <g className="pointer-events-none">
+      {standing.map(({ key, node }) => (
+        <g
+          key={key}
+          style={key.startsWith("item:") ? objectFilter(mood) : undefined}
+        >
+          {node}
+        </g>
+      ))}
+    </g>
+  );
+}
+
+const lampSize = { width: 30, height: 31 };
+
+function LampArt({ id, lamp, glow }: { id: string; lamp: Lamp; glow: string }) {
+  const [px, py] = isoPoint(lamp.x, lamp.y);
+  const lit = lamp.brightness > 0;
+  return (
+    <g data-lamp={lamp.entityId} data-lit={lit}>
+      {lit && (
+        <circle
+          cx={px}
+          cy={py - 16}
+          r="14"
+          fill={`url(#${glow})`}
+          filter={`url(#${id}-soft)`}
+        />
+      )}
+      <image
+        href={lampSprite}
+        x={px - lampSize.width * 0.44}
+        y={py - lampSize.height * 0.89}
+        width={lampSize.width}
+        height={lampSize.height}
+        opacity={lamp.available ? (lit ? 1 : 0.6) : 0.3}
+        style={lit ? undefined : { filter: "grayscale(0.7) brightness(0.85)" }}
+      />
+    </g>
   );
 }
 
 const pill =
   "max-w-full truncate rounded-full border bg-card/90 px-1.5 text-[0.6875rem] leading-5 font-medium tabular-nums";
 
-function RoomLabel({
+function roomSummary(
+  room: FloorplanRoomView,
+  layer: FloorplanLayer,
+  language: string,
+): string | null {
+  const t = messages(language);
+  if (layer === "lights")
+    return room.lightsOn
+      ? t.roomLightsOn(room.lightsOn)
+      : room.lightsTotal
+        ? t.roomOff
+        : null;
+  if (layer === "climate")
+    return (
+      [room.temperature?.text, room.co2?.text ?? room.humidity]
+        .filter(Boolean)
+        .join(" · ") || null
+    );
+  return (
+    [room.open > 0 && t.floorplanOpen(room.open), room.motion && t.floorplanMotion]
+      .filter(Boolean)
+      .join(" · ") || null
+  );
+}
+
+function RoomPill({
   room,
   layer,
   language,
+  selected,
+  onPick,
 }: {
   room: FloorplanRoomView;
   layer: FloorplanLayer;
   language: string;
+  selected: boolean;
+  onPick: () => void;
 }) {
-  const t = messages(language);
-  const name = "max-w-full shrink-0 truncate px-1 text-xs leading-5 font-medium";
-  const secondary =
-    layer === "climate" ? (room.co2?.text ?? room.humidity) : null;
+  const summary = roomSummary(room, layer, language);
+  const alert = layer === "security" && room.open > 0;
   return (
-    <>
-      {room.areaId ? (
-        <RouteLink
-          route={{ screen: "room", areaId: room.areaId }}
+    <button
+      type="button"
+      data-slot="button"
+      data-room-pill={room.id}
+      aria-pressed={selected}
+      className={cn(
+        "flex max-w-32 flex-col items-center rounded-[0.6rem] bg-card/85 px-2 py-0.5 text-center shadow-sm backdrop-blur-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
+        selected && "ring-1 ring-foreground/25",
+      )}
+      onClick={onPick}
+    >
+      <span className="max-w-full truncate text-[0.6875rem] leading-4 font-semibold">
+        {room.name}
+      </span>
+      {summary && (
+        <span
           className={cn(
-            name,
-            "pointer-events-auto rounded-md underline-offset-2 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+            "max-w-full truncate text-[0.625rem] leading-3.5 font-medium text-muted-foreground tabular-nums",
+            alert && "text-destructive",
+            layer === "climate" && room.co2?.level === "poor" && "text-air-poor",
           )}
         >
-          {room.name}
-        </RouteLink>
-      ) : (
-        <span className={name}>{room.name}</span>
-      )}
-      {layer === "lights" && (
-        <span className="max-w-full truncate text-[0.6875rem] leading-4 text-muted-foreground">
-          {room.lightsOn
-            ? t.roomLightsOn(room.lightsOn)
-            : t.floorplanDimensions(
-                formatMeters(room.width, language),
-                formatMeters(room.height, language),
-              )}
+          {summary}
         </span>
       )}
-      {layer === "climate" && (room.temperature || secondary) && (
-        <span className="flex max-w-full flex-wrap justify-center gap-1">
-          {room.temperature && (
-            <span className={pill}>{room.temperature.text}</span>
-          )}
-          {secondary && (
-            <span
-              className={cn(
-                pill,
-                room.co2?.level === "poor" && "border-air-poor text-air-poor",
-                room.co2?.level === "fair" && "border-air-fair",
-              )}
+    </button>
+  );
+}
+
+function RoomDock({
+  room,
+  layer,
+  language,
+  busy,
+  onToggle,
+  onAction,
+}: {
+  room: FloorplanRoomView;
+  layer: FloorplanLayer;
+  language: string;
+  busy: boolean;
+  onToggle: () => void;
+  onAction: Act;
+}) {
+  const t = messages(language);
+  const on = room.lightsOn > 0 || !!room.lighting?.on;
+  const readings = [room.temperature?.text, room.humidity, room.co2?.text].filter(
+    (reading) => reading != null,
+  );
+  return (
+    <section
+      aria-label={t.floorplanSelectedRoom}
+      data-dock={room.id}
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border bg-card px-3 py-2.5"
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        {layer === "lights" && (
+          <button
+            type="button"
+            data-slot="button"
+            aria-label={t.floorplanToggleRoom(room.name)}
+            aria-pressed={on}
+            disabled={busy || !room.toggle.length}
+            className={cn(
+              "grid size-11 shrink-0 place-items-center rounded-full border bg-muted text-muted-foreground outline-none transition-[background-color,color,box-shadow,scale] duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-50",
+              on &&
+                "border-glow bg-glow text-glow-foreground shadow-[0_0_0_3px_color-mix(in_oklab,var(--glow)_30%,transparent)]",
+            )}
+            onClick={onToggle}
+          >
+            <Power className="size-4.5" />
+          </button>
+        )}
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold">{room.name}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {layer === "lights"
+              ? (roomSummary(room, layer, language) ?? t.floorplanNoLights)
+              : layer === "climate"
+                ? readings.length
+                  ? readings.join(" · ")
+                  : t.floorplanNoReadings
+                : (roomSummary(room, layer, language) ?? t.floorplanAllClear)}
+          </p>
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {layer === "lights" &&
+          room.lighting?.scenes.map((scene) => (
+            <button
+              key={scene.id}
+              type="button"
+              data-slot="button"
+              data-scene={scene.id}
+              disabled={busy}
+              className="min-h-9 rounded-full border bg-muted px-3 text-xs font-medium outline-none transition-[background-color,scale] duration-150 hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:opacity-60"
+              onClick={() => onAction(scene.action)}
             >
-              {secondary}
-            </span>
-          )}
-        </span>
-      )}
-      {layer === "security" && room.alerts > 0 && (
-        <span className="flex max-w-full flex-wrap justify-center gap-1">
-          {room.open > 0 && (
-            <span
-              className={cn(pill, "border-destructive bg-destructive text-white")}
-            >
-              {t.floorplanOpen(room.open)}
-            </span>
-          )}
-          {room.motion && (
-            <span className={cn(pill, "border-air-fair")}>
-              {t.floorplanMotion}
-            </span>
-          )}
-        </span>
-      )}
-    </>
+              {scene.name}
+            </button>
+          ))}
+        {room.areaId && (
+          <RouteLink
+            route={{ screen: "room", areaId: room.areaId }}
+            aria-label={t.openRoom(room.name)}
+            className="flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            {t.floorplanOpenRoom}
+            <ArrowRight className="size-3.5" />
+          </RouteLink>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -501,7 +962,6 @@ function Marker({
     marker.kind === "opening" && marker.active
       ? DoorOpen
       : markerIcons[marker.kind];
-  const lit = marker.kind === "light" && marker.active && marker.lightColor;
   const className = cn(
     "grid size-8 place-items-center rounded-full border bg-card text-muted-foreground shadow-sm transition-[background-color,color,box-shadow,scale] duration-150",
     marker.active &&
@@ -509,17 +969,9 @@ function Marker({
         ? "border-destructive bg-destructive text-white"
         : marker.kind === "motion"
           ? "border-air-fair bg-air-fair text-black"
-          : !lit && "border-primary bg-primary text-primary-foreground"),
+          : "border-primary bg-primary text-primary-foreground"),
     !marker.available && "opacity-50",
   );
-  const style: CSSProperties | undefined = lit
-    ? {
-        backgroundColor: lit,
-        borderColor: lit,
-        color: "oklch(0.25 0.03 60)",
-        boxShadow: `0 0 0 3px color-mix(in oklab, ${lit} 35%, transparent)`,
-      }
-    : undefined;
   if (!marker.action) {
     const state = !marker.available
       ? t.unavailable
@@ -536,7 +988,6 @@ function Marker({
         aria-label={`${marker.name}, ${state}`}
         title={marker.name}
         className={className}
-        style={style}
       >
         <Icon className="size-4" />
       </span>
@@ -555,7 +1006,6 @@ function Marker({
         className,
         "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",
       )}
-      style={style}
       onClick={() => onAction(action)}
     >
       <Icon className="size-4" />

@@ -1,4 +1,19 @@
-import { LoaderCircle, Plus, Trash2 } from "lucide-react";
+import {
+  BedDouble,
+  Coffee,
+  CookingPot,
+  FlipHorizontal2,
+  LampDesk,
+  Leaf,
+  LoaderCircle,
+  Plus,
+  RectangleHorizontal,
+  Sofa,
+  Sprout,
+  Trash2,
+  Utensils,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useId,
   useRef,
@@ -26,12 +41,15 @@ import {
   type FloorplanFloorView,
 } from "../floorplan-view";
 import { locale, messages } from "../i18n";
-import type {
-  DashboardConfig,
-  FloorplanConfig,
-  FloorplanFloor,
-  FloorplanRoom,
-  HassLike,
+import {
+  floorplanItemKinds,
+  type DashboardConfig,
+  type FloorplanConfig,
+  type FloorplanFloor,
+  type FloorplanItem,
+  type FloorplanItemKind,
+  type FloorplanRoom,
+  type HassLike,
 } from "../types";
 import { markerIcons } from "./floorplan-icons";
 import { Tray } from "./tray";
@@ -44,16 +62,31 @@ import { Switch } from "./ui/switch";
 const maxFloors = 20;
 const maxRooms = 200;
 const maxMarkers = 500;
+const maxItems = 500;
+
+const itemIcons: Record<FloorplanItemKind, LucideIcon> = {
+  sofa: Sofa,
+  coffee_table: Coffee,
+  dining_table: Utensils,
+  bed: BedDouble,
+  desk: LampDesk,
+  kitchen_island: CookingPot,
+  monstera: Leaf,
+  pilea: Sprout,
+  rug: RectangleHorizontal,
+};
 
 type Selection =
   | { type: "room"; id: string }
   | { type: "marker"; id: string }
+  | { type: "item"; id: string }
   | null;
 type EditFloor = (edit: (floor: FloorplanFloor) => FloorplanFloor) => void;
 
 export function FloorplanEditor({
   hass,
   config,
+  controllers,
   initial,
   initialFloorId,
   onCancel,
@@ -61,6 +94,7 @@ export function FloorplanEditor({
 }: {
   hass: HassLike;
   config: DashboardConfig;
+  controllers: ReadonlySet<string>;
   initial: FloorplanConfig;
   initialFloorId: string | null;
   onCancel: () => void;
@@ -75,7 +109,7 @@ export function FloorplanEditor({
   );
   const floor =
     draft.floors.find((entry) => entry.id === floorId) ?? draft.floors[0];
-  const view = buildFloorplanView(hass, config, draft).floors.find(
+  const view = buildFloorplanView(hass, config, controllers, draft).floors.find(
     (entry) => entry.id === floor?.id,
   );
   const editFloor: EditFloor = (edit) =>
@@ -105,6 +139,19 @@ export function FloorplanEditor({
     selection?.type === "marker"
       ? view?.markers.find((entry) => entry.entityId === selection.id)
       : undefined;
+  const item =
+    selection?.type === "item"
+      ? floor?.items?.find((entry) => entry.id === selection.id)
+      : undefined;
+  const editItems = (edit: (items: FloorplanItem[]) => FloorplanItem[]) =>
+    editFloor((entry) => ({ ...entry, items: edit(entry.items ?? []) }));
+  // Whatever was just placed keeps its room, so the next thing lands there too.
+  const target =
+    room ??
+    (floor && (marker ?? item)
+      ? (roomAt(floor.rooms, (marker ?? item)!.x, (marker ?? item)!.y) ??
+        undefined)
+      : undefined);
   return (
     <>
       <header className="config-header">
@@ -278,6 +325,56 @@ export function FloorplanEditor({
                 </div>
               </Panel>
             )}
+            {item && (
+              <Panel title={t.floorplanSelectedItem}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium">
+                      {t.floorplanItemKinds[item.kind]}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      {t.floorplanMarkerPosition(
+                        formatMeters(item.x, hass.language),
+                        formatMeters(item.y, hass.language),
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      aria-pressed={!!item.flip}
+                      onClick={() =>
+                        editItems((items) =>
+                          items.map(({ flip, ...entry }) =>
+                            entry.id !== item.id
+                              ? { ...entry, ...(flip && { flip }) }
+                              : flip
+                                ? entry
+                                : { ...entry, flip: true },
+                          ),
+                        )
+                      }
+                    >
+                      <FlipHorizontal2 />
+                      {t.floorplanFlip}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      className="text-destructive"
+                      onClick={() => {
+                        editItems((items) =>
+                          items.filter((entry) => entry.id !== item.id),
+                        );
+                        setSelection(null);
+                      }}
+                    >
+                      <Trash2 />
+                      {t.floorplanRemoveItem}
+                    </Button>
+                  </div>
+                </div>
+              </Panel>
+            )}
             <AddRoom
               key={`room:${floor.id}`}
               floor={floor}
@@ -293,13 +390,7 @@ export function FloorplanEditor({
             />
             <PlaceEntity
               floor={floor}
-              // A marker just placed keeps its room, so the next one lands there too.
-              room={
-                room ??
-                (marker
-                  ? (roomAt(floor.rooms, marker.x, marker.y) ?? undefined)
-                  : undefined)
-              }
+              room={target}
               hass={hass}
               onPlace={(entityId, x, y) => {
                 editFloor((entry) => ({
@@ -307,6 +398,15 @@ export function FloorplanEditor({
                   markers: [...entry.markers, { entity_id: entityId, x, y }],
                 }));
                 setSelection({ type: "marker", id: entityId });
+              }}
+            />
+            <AddItem
+              floor={floor}
+              room={target}
+              language={hass.language}
+              onAdd={(next) => {
+                editItems((items) => [...items, next]);
+                setSelection({ type: "item", id: next.id });
               }}
             />
           </>
@@ -393,6 +493,11 @@ function EditorCanvas({
         .filter((marker) => roomAt([room], marker.x, marker.y))
         .map((marker) => [marker.entity_id, marker]),
     );
+    const furniture = new Map(
+      (floor.items ?? [])
+        .filter((item) => roomAt([room], item.x, item.y))
+        .map((item) => [item.id, item]),
+    );
     return (dx: number, dy: number) => {
       const x = clampCoordinate(snapMeters(room.x + dx));
       const y = clampCoordinate(snapMeters(room.y + dy));
@@ -411,9 +516,34 @@ function EditorCanvas({
               }
             : item;
         }),
+        ...(entry.items && {
+          items: entry.items.map((item) => {
+            const from = furniture.get(item.id);
+            return from
+              ? {
+                  ...item,
+                  x: clampCoordinate(snapMeters(from.x + x - room.x, 0.05)),
+                  y: clampCoordinate(snapMeters(from.y + y - room.y, 0.05)),
+                }
+              : item;
+          }),
+        }),
       }));
     };
   };
+  const moveItem = (item: FloorplanItem) => () => (dx: number, dy: number) =>
+    onEdit((entry) => ({
+      ...entry,
+      items: entry.items?.map((other) =>
+        other.id === item.id
+          ? {
+              ...other,
+              x: clampCoordinate(snapMeters(item.x + dx, 0.1)),
+              y: clampCoordinate(snapMeters(item.y + dy, 0.1)),
+            }
+          : other,
+      ),
+    }));
   const resizeRoom = (room: FloorplanRoom) => () => (dx: number, dy: number) =>
     onEdit((entry) => ({
       ...entry,
@@ -554,6 +684,43 @@ function EditorCanvas({
                 <span className="size-3.5 rounded-sm border-2 border-foreground bg-card shadow-sm" />
               </button>
             )}
+            {floor.items?.map((item) => {
+              const Icon = itemIcons[item.kind];
+              const name = t.floorplanItemKinds[item.kind];
+              const selected =
+                selection?.type === "item" && selection.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-item={item.id}
+                  aria-label={name}
+                  aria-pressed={selected}
+                  title={name}
+                  // Square, so furniture reads apart from the round entities.
+                  className={cn(
+                    "absolute grid size-8 -translate-1/2 cursor-move place-items-center rounded-md border border-dashed bg-card text-muted-foreground shadow-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    selected &&
+                      "border-solid border-primary bg-primary text-primary-foreground",
+                  )}
+                  style={{
+                    left: `${((item.x - bounds.minX) / bounds.width) * 100}%`,
+                    top: `${((item.y - bounds.minY) / bounds.height) * 100}%`,
+                    touchAction: "none",
+                  }}
+                  onClick={() => onSelect({ type: "item", id: item.id })}
+                  {...dragHandlers(() => {
+                    onSelect({ type: "item", id: item.id });
+                    return moveItem(item)();
+                  })}
+                >
+                  <Icon
+                    className="size-4"
+                    style={item.flip ? { transform: "scaleX(-1)" } : undefined}
+                  />
+                </button>
+              );
+            })}
             {floor.markers.map((marker, index) => {
               const { name, kind } = view.markers[index];
               const Icon = markerIcons[kind];
@@ -926,6 +1093,67 @@ function PlaceEntity({
       ) : (
         <p className="text-sm text-muted-foreground">{t.floorplanNoEntities}</p>
       )}
+    </Panel>
+  );
+}
+
+function AddItem({
+  floor,
+  room,
+  language,
+  onAdd,
+}: {
+  floor: FloorplanFloor;
+  room: FloorplanRoom | undefined;
+  language: string;
+  onAdd: (item: FloorplanItem) => void;
+}) {
+  const t = messages(language);
+  const [kind, setKind] = useState<FloorplanItemKind>("sofa");
+  const items = floor.items ?? [];
+  return (
+    <Panel title={t.floorplanAddItem}>
+      <Field label={t.floorplanItem}>
+        <select
+          className={selectClass}
+          value={kind}
+          onChange={(event) => setKind(event.target.value as FloorplanItemKind)}
+        >
+          {floorplanItemKinds.map((value) => (
+            <option key={value} value={value}>
+              {t.floorplanItemKinds[value]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <p className="text-sm text-pretty text-muted-foreground">
+        {t.floorplanItemHint}
+      </p>
+      <Button
+        className="min-h-11 w-full"
+        disabled={items.length >= maxItems}
+        onClick={() => {
+          const bounds = floorBounds(floor, 0);
+          const target = room ?? {
+            x: bounds.minX,
+            y: bounds.minY,
+            width: bounds.width,
+            height: bounds.height,
+          };
+          onAdd({
+            id: freeId(
+              "item",
+              items.map((item) => item.id),
+            ),
+            kind,
+            x: clampCoordinate(snapMeters(target.x + target.width / 2, 0.1)),
+            y: clampCoordinate(snapMeters(target.y + target.height / 2, 0.1)),
+          });
+        }}
+      >
+        <Plus />
+        {t.floorplanAdd}
+      </Button>
     </Panel>
   );
 }

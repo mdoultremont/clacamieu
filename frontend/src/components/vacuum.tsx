@@ -938,7 +938,7 @@ export function useMapZoom(
       const tapped =
         event.type === "pointerup" &&
         !moved &&
-        !(event.target as Element).closest("button");
+        !(event.target as Element).closest("button, [role='button']");
       if (!tapped) return;
       const point = local(event);
       if (

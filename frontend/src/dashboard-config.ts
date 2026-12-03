@@ -1,9 +1,12 @@
 import { isEntityDisplay } from "./room-display";
 import {
+  floorplanItemKinds,
   vacuumSections,
   type DashboardConfig,
   type FloorplanConfig,
   type FloorplanFloor,
+  type FloorplanItem,
+  type FloorplanItemKind,
   type FloorplanMarker,
   type FloorplanRoom,
   type HomeCard,
@@ -175,6 +178,27 @@ function parseFloorplanMarker(value: unknown): FloorplanMarker | null {
     : null;
 }
 
+const maxFloorItems = 500;
+
+function parseFloorplanItem(value: unknown): FloorplanItem | null {
+  if (
+    !record(value) ||
+    !identifier(value.id) ||
+    !floorplanItemKinds.includes(value.kind as FloorplanItemKind) ||
+    !position(value.x) ||
+    !position(value.y) ||
+    (value.flip !== undefined && typeof value.flip !== "boolean")
+  )
+    return null;
+  return {
+    id: value.id,
+    kind: value.kind as FloorplanItemKind,
+    x: value.x as number,
+    y: value.y as number,
+    ...(value.flip === true && { flip: true }),
+  };
+}
+
 function parseFloor(value: unknown): FloorplanFloor | null {
   if (!record(value) || !identifier(value.id)) return null;
   const name = typeof value.name === "string" ? value.name.trim() : "";
@@ -184,8 +208,14 @@ function parseFloor(value: unknown): FloorplanFloor | null {
     parseFloorplanMarker,
     (marker) => marker.entity_id,
   );
+  // A plan saved before furniture existed has no list of it.
+  const items = parseList(
+    value.items,
+    parseFloorplanItem,
+    (item) => item.id,
+  )?.slice(0, maxFloorItems);
   return name && rooms && markers
-    ? { id: value.id, name, rooms, markers }
+    ? { id: value.id, name, rooms, markers, ...(items?.length && { items }) }
     : null;
 }
 

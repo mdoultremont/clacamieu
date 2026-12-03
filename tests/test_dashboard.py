@@ -21,7 +21,10 @@ from custom_components.clacamieu.const import (
     CONFIGURATION_TYPE_DASHBOARD,
     DOMAIN,
 )
-from custom_components.clacamieu.dashboard.websocket import FLOORPLAN_SCHEMA
+from custom_components.clacamieu.dashboard.websocket import (
+    FLOORPLAN_ITEM_KINDS,
+    FLOORPLAN_SCHEMA,
+)
 
 
 async def _setup_dashboard(hass: HomeAssistant) -> MockConfigEntry:
@@ -291,6 +294,11 @@ def _floorplan(kitchen_area_id: str) -> dict[str, Any]:
                     {"entity_id": "light.kitchen", "x": 2.25, "y": 1.75},
                     {"entity_id": "sensor.missing", "x": -200.0, "y": 200.0},
                 ],
+                "items": [
+                    {"id": "sofa", "kind": "sofa", "x": 1.0, "y": 0.5},
+                    {"id": "rug", "kind": "rug", "x": -200.0, "y": 200.0, "flip": True},
+                    {"id": "bed", "kind": "bed", "x": 3.25, "y": 1.0, "flip": False},
+                ],
             },
             {"id": "first", "name": "First floor", "rooms": [], "markers": []},
         ]
@@ -310,6 +318,7 @@ async def test_floorplan_survives_a_dashboard_reload(
     sent = _floorplan(kitchen.id)
     sent["floors"][0]["name"] = "  Ground floor "
     sent["floors"][0]["rooms"][1].update(label=" Hall ", x=4.5, width=2)
+    sent["floors"][0]["items"][0].update(x=1)
 
     updated = await _ws(
         hass,
@@ -324,6 +333,10 @@ async def test_floorplan_survives_a_dashboard_reload(
     assert updated["result"]["floorplan"] == floorplan
     width = updated["result"]["floorplan"]["floors"][0]["rooms"][1]["width"]
     assert isinstance(width, float)
+    items = updated["result"]["floorplan"]["floors"][0]["items"]
+    assert isinstance(items[0]["x"], float)
+    assert "flip" not in items[0]
+    assert "items" not in updated["result"]["floorplan"]["floors"][1]
     read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert read_back["result"]["floorplan"] == floorplan
     await hass.async_block_till_done()
@@ -379,6 +392,11 @@ def _marker(**changes: Any) -> dict[str, Any]:
     return {"entity_id": "light.a", "x": 0, "y": 0, **changes}
 
 
+def _item(**changes: Any) -> dict[str, Any]:
+    item = {"id": "a", "kind": "sofa", "x": 0, "y": 0}
+    return {key: value for key, value in {**item, **changes}.items() if value != ...}
+
+
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
 @pytest.mark.parametrize(
     "floors",
@@ -412,6 +430,23 @@ def _marker(**changes: Any) -> dict[str, Any]:
         [_floor(markers=[_marker(y=False)])],
         [_floor(markers=[{"entity_id": "light.a", "x": 0}])],
         [_floor(markers=[_marker(entity_id=f"light.l{i}") for i in range(501)])],
+        [_floor(items=None)],
+        [_floor(items=[_item(), _item(kind="rug", x=1)])],
+        [_floor(items=[_item(id="")])],
+        [_floor(items=[_item(id=...)])],
+        [_floor(items=[_item(kind="piano")])],
+        [_floor(items=[_item(kind="")])],
+        [_floor(items=[_item(kind=...)])],
+        [_floor(items=[_item(x=-200.1)])],
+        [_floor(items=[_item(x=200.1)])],
+        [_floor(items=[_item(y=-200.1)])],
+        [_floor(items=[_item(y=200.1)])],
+        [_floor(items=[_item(x="1")])],
+        [_floor(items=[_item(y=...)])],
+        [_floor(items=[_item(flip="yes")])],
+        [_floor(items=[_item(flip=1)])],
+        [_floor(items=[_item(rotation=90)])],
+        [_floor(items=[_item(id=str(i)) for i in range(501)])],
     ],
 )
 async def test_settings_reject_invalid_floorplans(
@@ -445,6 +480,17 @@ def test_floorplan_rejects_non_finite_numbers(value: float) -> None:
         FLOORPLAN_SCHEMA({"floors": [_floor(markers=[_marker(x=value)])]})
     with pytest.raises(vol.Invalid):
         FLOORPLAN_SCHEMA({"floors": [_floor(rooms=[_room(width=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(items=[_item(y=value)])]})
+
+
+def test_floorplan_accepts_the_most_items_a_floor_can_hold() -> None:
+    """A floor at the item limit, on every kind, is still valid."""
+    items = [
+        _item(id=str(i), kind=FLOORPLAN_ITEM_KINDS[i % len(FLOORPLAN_ITEM_KINDS)])
+        for i in range(500)
+    ]
+    assert FLOORPLAN_SCHEMA({"floors": [_floor(items=items)]})
 
 
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")

@@ -307,6 +307,7 @@ export function App({
                 <Floorplan
                   hass={hass}
                   config={config}
+                  controllers={controllers}
                   onAction={runAction}
                   busy={busy}
                   error={error}

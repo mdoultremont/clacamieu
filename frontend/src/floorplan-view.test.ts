@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseDashboardConfig } from "./dashboard-config";
 import {
+  backWalls,
   buildFloorplanView,
   clampCoordinate,
   clampDimension,
@@ -8,6 +9,8 @@ import {
   floorBounds,
   frameRect,
   freeId,
+  isoFrame,
+  isoPoint,
   kelvinToRgb,
   markerKind,
   nextRoomPosition,
@@ -249,6 +252,49 @@ describe("geometry", () => {
     expect(roomAt(rooms, 3.5, 1)?.id).toBe("b");
     expect(roomAt(rooms, 9, 9)).toBeNull();
   });
+  it("frames furniture that stands outside every room", () => {
+    expect(
+      floorBounds(
+        {
+          ...floor([room("a", 0, 0, 4, 3)]),
+          items: [{ id: "item-1", kind: "rug", x: 6.5, y: -1.2 }],
+        },
+        0,
+      ),
+    ).toMatchObject({ minX: 0, minY: -2, maxX: 7, maxY: 3 });
+  });
+  it("projects meters onto the isometric drawing, walls rising above the floor", () => {
+    expect(isoPoint(0, 0)).toEqual([0, 0]);
+    expect(isoPoint(4, 0)).toEqual([134, 75.2]);
+    expect(isoPoint(0, 3)).toEqual([-100.5, 56.4]);
+    expect(isoPoint(4, 3, 28)).toEqual([33.5, 103.6]);
+  });
+  it("frames the drawing with room for walls, plinth, and furniture", () => {
+    expect(isoFrame(floorBounds(floor([room("a", 0, 0, 7, 3)]), 0))).toEqual({
+      x: -148.5,
+      y: -80,
+      width: 431,
+      height: 304,
+    });
+  });
+  it("keeps outside back walls tall and lowers the ones another room stands behind", () => {
+    const rooms = [
+      room("back", 0, 0, 4, 3),
+      room("side", 4, 0, 3, 3),
+      room("front", 0, 3, 4, 2),
+      room("apart", 20, 20, 3, 3),
+    ];
+    const heights = rooms.map((entry) => {
+      const walls = backWalls(rooms, entry);
+      return [walls.left.height, walls.top.height];
+    });
+    expect(heights).toEqual([
+      [28, 28],
+      [15, 28],
+      [28, 15],
+      [28, 28],
+    ]);
+  });
   it("names new rooms and floors with the first free id", () => {
     expect(freeId("room", [])).toBe("room-1");
     expect(freeId("room", ["room-1", "room-3"])).toBe("room-2");
@@ -304,6 +350,172 @@ describe("starter and saved plans", () => {
         room("r3", 8, 0, 4, 3, { label: "Pièce" }),
       ],
     });
+  });
+});
+
+describe("furniture", () => {
+  const parse = (items: unknown) =>
+    parseDashboardConfig({
+      home_cards: null,
+      rooms: null,
+      floorplan: {
+        floors: [{ id: "a", name: "A", rooms: [], markers: [], items }],
+      },
+    }).floorplan?.floors[0];
+  it("keeps valid items and their flip", () => {
+    const items = [
+      { id: "item-1", kind: "sofa", x: -200, y: 200 },
+      { id: "item-2", kind: "rug", x: 1.5, y: 2, flip: true },
+    ];
+    expect(parse(items)?.items).toEqual(items);
+    expect(parse([{ id: "i", kind: "bed", x: 1, y: 1, flip: false }])?.items).toEqual([
+      { id: "i", kind: "bed", x: 1, y: 1 },
+    ]);
+  });
+  it("drops items with a bad id, kind, position, or flip, and a repeated id", () => {
+    expect(
+      parse([
+        { id: "ok", kind: "pilea", x: 1, y: 1 },
+        { id: "ok", kind: "sofa", x: 2, y: 2 },
+        { id: "", kind: "sofa", x: 1, y: 1 },
+        { id: "piano", kind: "piano", x: 1, y: 1 },
+        { id: "far", kind: "sofa", x: 200.1, y: 1 },
+        { id: "nan", kind: "sofa", x: 1, y: Number.NaN },
+        { id: "text", kind: "sofa", x: "1", y: 1 },
+        { id: "flip", kind: "sofa", x: 1, y: 1, flip: "yes" },
+        "sofa",
+      ])?.items,
+    ).toEqual([{ id: "ok", kind: "pilea", x: 1, y: 1 }]);
+  });
+  it("reads a plan without furniture, or with a broken list, as having none", () => {
+    expect(parse(undefined)).toEqual({ id: "a", name: "A", rooms: [], markers: [] });
+    expect(parse("sofa")).toEqual({ id: "a", name: "A", rooms: [], markers: [] });
+    expect(parse([])).toEqual({ id: "a", name: "A", rooms: [], markers: [] });
+  });
+  it("keeps the first 500 items of a floor", () => {
+    const items = Array.from({ length: 501 }, (_, index) => ({
+      id: `item-${index}`,
+      kind: "pilea",
+      x: 0,
+      y: 0,
+    }));
+    expect(parse(items)?.items).toHaveLength(500);
+  });
+  it("saves items inside the coordinate limit and leaves an empty list out", () => {
+    const draft = (items: FloorplanFloor["items"]) =>
+      normalizeFloorplan({ floors: [{ ...floor(), items }] }, "en").floors[0];
+    expect(
+      draft([
+        { id: "item-1", kind: "desk", x: 250, y: -250, flip: true },
+        { id: "item-2", kind: "bed", x: 1.5, y: 2 },
+      ]).items,
+    ).toEqual([
+      { id: "item-1", kind: "desk", x: 200, y: -200, flip: true },
+      { id: "item-2", kind: "bed", x: 1.5, y: 2 },
+    ]);
+    expect(draft([])).toEqual(floor());
+  });
+  it("hands a floor's items to the drawing", () => {
+    const items = [{ id: "item-1", kind: "sofa" as const, x: 2, y: 1 }];
+    const view = buildFloorplanView(fixture(), config, undefined, {
+      floors: [{ ...floor(), items }, floor()],
+    });
+    expect(view.floors.map((entry) => entry.items)).toEqual([items, []]);
+  });
+});
+
+describe("room lighting", () => {
+  const rooms = (hass = fixture(), controllers?: ReadonlySet<string>) =>
+    buildFloorplanView(hass, config, controllers).floors[0].rooms;
+  it("toggles a room through its light group and offers the room's scenes", () => {
+    const hass = fixture();
+    hass.states["scene.evening"] = {
+      ...hass.states["light.lamp"],
+      entity_id: "scene.evening",
+      state: "2026-01-01T00:00:00",
+      attributes: { friendly_name: "Evening" },
+    };
+    hass.entities["scene.evening"] = {
+      entity_id: "scene.evening",
+      area_id: "living",
+    };
+    const [living] = rooms(hass);
+    const toggle = {
+      domain: "light",
+      service: "toggle",
+      entityId: "light.all",
+      label: "All lights",
+    };
+    expect(living.lighting).toMatchObject({ entityId: "light.all", on: true });
+    expect(living.toggle).toEqual([toggle]);
+    expect(living.lighting?.scenes).toEqual([
+      {
+        id: "scene.evening",
+        name: "Evening",
+        action: {
+          domain: "scene",
+          service: "turn_on",
+          entityId: "scene.evening",
+          label: "Evening",
+        },
+      },
+    ]);
+  });
+  it("sends the toggle and scenes to the room's lighting controller", () => {
+    const hass = fixture();
+    for (const id of ["scene.evening", "script.living_lighting"]) {
+      hass.states[id] = {
+        ...hass.states["light.lamp"],
+        entity_id: id,
+        state: "off",
+        attributes: { friendly_name: id },
+      };
+      hass.entities[id] = { entity_id: id, area_id: "living" };
+    }
+    const [living] = rooms(hass, new Set(["script.living_lighting"]));
+    expect(living.toggle).toEqual([
+      {
+        domain: "script",
+        service: "turn_on",
+        entityId: "script.living_lighting",
+        label: "All lights",
+        data: { variables: { command: "toggle" } },
+      },
+    ]);
+    expect(living.lighting?.scenes[0].action).toMatchObject({
+      domain: "script",
+      data: { variables: { command: "set_scene", scene: "scene.evening" } },
+    });
+  });
+  it("toggles the lamps themselves in a room without a group", () => {
+    const hass = fixture();
+    delete hass.states["light.all"];
+    const ids = (hassLike: HassLike) =>
+      rooms(hassLike)[0].toggle.map((action) => [
+        action.service,
+        action.entityId,
+      ]);
+    expect(rooms(hass)[0].lighting).toBeNull();
+    // Lamps are on, so a tap turns those off and leaves the others alone.
+    expect(ids(hass)).toEqual([
+      ["toggle", "light.lamp"],
+      ["toggle", "light.ceiling"],
+    ]);
+    hass.states["light.lamp"].state = "off";
+    hass.states["light.ceiling"].state = "off";
+    // All off: every lamp that answers turns on.
+    expect(ids(hass)).toEqual([
+      ["toggle", "light.lamp"],
+      ["toggle", "light.ceiling"],
+      ["toggle", "light.spot"],
+    ]);
+  });
+  it("offers nothing to toggle in a room without lights or without an area", () => {
+    const [, kitchen, deleted, hall] = rooms();
+    for (const entry of [kitchen, deleted, hall]) {
+      expect(entry.lighting).toBeNull();
+      expect(entry.toggle).toEqual([]);
+    }
   });
 });
 
@@ -545,7 +757,7 @@ describe("the view", () => {
       floors: [{ id: "x", name: "Draft", rooms: [], markers: [] }],
     };
     expect(
-      buildFloorplanView(fixture(), config, draft).floors.map(
+      buildFloorplanView(fixture(), config, undefined, draft).floors.map(
         ({ id, name, bounds }) => [id, name, bounds.width],
       ),
     ).toEqual([["x", "Draft", 10]]);

@@ -152,6 +152,7 @@ async function mount(
         <Floorplan
           hass={fixture()}
           config={withPlan()}
+          controllers={new Set()}
           busy={false}
           error={null}
           onAction={onAction}
@@ -171,8 +172,13 @@ const button = (text: string) =>
       element.textContent?.trim() === text ||
       element.getAttribute("aria-label") === text,
   )!;
+// SVG elements have no `click()` in jsdom.
 const click = (element: Element) =>
-  act(async () => (element as HTMLElement).click());
+  act(async () => {
+    element.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+  });
 const field = <T extends HTMLElement = HTMLInputElement>(label: string) =>
   [...container.querySelectorAll("label")]
     .find((element) => element.querySelector("span")?.textContent === label)!
@@ -251,49 +257,138 @@ describe("the plan", () => {
     expect(field("Nom de l'étage").value).toBe("Rez-de-chaussée");
     expect(button("Enregistrer")).toBeDefined();
   });
-  it("draws each room with its walls and links an area's room to its page", async () => {
+  it("draws the floor as an isometric diorama with low partitions between rooms", async () => {
     await mount();
     const svg = container.querySelector('svg[role="img"]')!;
     expect(svg.getAttribute("aria-label")).toBe("Ground");
-    expect(svg.getAttribute("viewBox")).toBe("-1 -1 9 5");
-    expect(svg.querySelectorAll("rect[stroke]")).toHaveLength(2);
-    const link = container.querySelector<HTMLAnchorElement>(
-      'a[href="/clacamieu/pieces/living"]',
-    )!;
-    expect(link.textContent).toBe("Living room");
-    expect(container.querySelectorAll("a")).toHaveLength(2);
-    expect(container.textContent).toContain("Pantry");
-    expect(container.textContent).toContain("3 × 3 m");
-    await click(link);
-    expect(location.pathname).toBe("/clacamieu/pieces/living");
+    expect(svg.getAttribute("viewBox")).toBe("-148.5 -80 431 304");
+    // The living room spans 4 by 3 m from the origin.
+    expect(
+      svg.querySelector('[data-floor="room-1"]')?.getAttribute("points"),
+    ).toBe("0,0 134,75.2 33.5,131.6 -100.5,56.4");
+    const heights = (id: string) =>
+      [...svg.querySelectorAll(`[data-room="${id}"] [data-wall]`)].map(
+        (wall) => [wall.getAttribute("data-wall"), wall.getAttribute("data-height")],
+      );
+    expect(heights("room-1")).toEqual([
+      ["left", "28"],
+      ["top", "28"],
+    ]);
+    // The pantry's left wall parts it from the living room.
+    expect(heights("room-2")).toEqual([
+      ["left", "15"],
+      ["top", "28"],
+    ]);
+    expect(svg.querySelector("[stroke='var(--foreground)']")).toBeNull();
   });
-  it("glows where a light is on, in the light's own color, inside its room", async () => {
+  it("labels every room above the walls, outside the drawing", async () => {
     await mount();
-    const glows = container.querySelectorAll("circle[data-glow]");
-    expect(glows).toHaveLength(1);
-    const glow = glows[0];
-    expect(glow.getAttribute("data-glow")).toBe("light.lamp");
-    expect(glow.getAttribute("r")).toBe("4");
+    const pills = [...container.querySelectorAll("[data-room-pill]")];
+    expect(pills.map((pill) => pill.textContent)).toEqual([
+      "Living room1 on",
+      "Pantry",
+    ]);
+    expect(pills.every((pill) => !pill.closest("svg"))).toBe(true);
+    expect(pills[0].getAttribute("aria-pressed")).toBe("true");
+  });
+  it("washes a lit light over the floor and both back walls, in its own color", async () => {
+    await mount();
+    const glows = [...container.querySelectorAll("[data-glow]")];
+    expect(
+      glows.map((glow) => [
+        glow.getAttribute("data-glow"),
+        glow.getAttribute("data-surface"),
+      ]),
+    ).toEqual([
+      ["light.lamp", "floor"],
+      ["light.lamp", "left"],
+      ["light.lamp", "top"],
+    ]);
+    const [floor, left] = glows;
+    expect(floor.getAttribute("rx")).toBe("160");
     const gradient = container.querySelector(
-      `radialGradient${glow.getAttribute("fill")!.slice(4, -1)}`,
+      `radialGradient${floor.getAttribute("fill")!.slice(4, -1)}`,
     )!;
     expect(gradient.querySelector("stop")?.getAttribute("stop-color")).toBe(
       "rgb(255, 120, 40)",
     );
-    const clip = container.querySelector(
-      `clipPath${glow.getAttribute("clip-path")!.slice(4, -1)} rect`,
-    )!;
-    expect(clip.getAttribute("width")).toBe("4");
-    expect(container.textContent).toContain("1 on");
+    expect(gradient.querySelector("stop")?.getAttribute("stop-opacity")).toBe(
+      "0.8",
+    );
+    // A wall stops the light, so each wash stays on its own surface.
+    const clip = (glow: Element) =>
+      container
+        .querySelector(`clipPath${glow.getAttribute("clip-path")!.slice(4, -1)} polygon`)!
+        .getAttribute("points");
+    expect(clip(floor)).toBe("0,0 134,75.2 33.5,131.6 -100.5,56.4");
+    expect(clip(left)).toBe("0,0 -100.5,56.4 -100.5,28.4 0,-28");
   });
-  it("toggles a light or a switch with one tap", async () => {
+  it("draws lights as lamps, glowing when on, and not as buttons", async () => {
+    await mount();
+    const lamps = [...container.querySelectorAll("[data-lamp]")];
+    expect(
+      lamps.map((lamp) => [
+        lamp.getAttribute("data-lamp"),
+        lamp.getAttribute("data-lit"),
+      ]),
+    ).toEqual([
+      ["light.lamp", "true"],
+      ["light.spot", "false"],
+    ]);
+    expect(lamps[0].querySelector("image")?.getAttribute("href")).toContain(
+      "lamp.webp",
+    );
+    expect(lamps[0].querySelector("circle")).not.toBeNull();
+    expect(lamps[1].querySelector("circle")).toBeNull();
+    expect(button("Lamp")).toBeUndefined();
+    expect(button("Spot")).toBeUndefined();
+  });
+  it("draws furniture as sprites or illustrations, mirrored when flipped", async () => {
+    const config = withPlan();
+    config.floorplan!.floors[0].items = [
+      { id: "item-1", kind: "sofa", x: 2, y: 1.5 },
+      { id: "item-2", kind: "monstera", x: 1, y: 0.5, flip: true },
+      { id: "item-3", kind: "bed", x: 5.5, y: 1.5 },
+      { id: "item-4", kind: "rug", x: 2, y: 1.5 },
+      { id: "item-5", kind: "pilea", x: 9, y: 1 },
+    ];
+    await mount({ config });
+    const item = (id: string) => container.querySelector(`[data-item="${id}"]`)!;
+    expect(item("item-1").tagName).toBe("image");
+    expect(item("item-1").getAttribute("href")).toContain("sofa.webp");
+    expect(item("item-1").getAttribute("transform")).toBeNull();
+    // (1, 0.5) projects to x = 16.8, so the mirror turns around it.
+    expect(item("item-2").getAttribute("transform")).toBe(
+      "matrix(-1 0 0 1 33.6 0)",
+    );
+    expect(item("item-3").tagName).toBe("g");
+    expect(item("item-3").querySelectorAll("polygon").length).toBeGreaterThan(6);
+    expect(item("item-3").querySelector("[stroke='#000'], [stroke='black']")).toBeNull();
+    // Each stands in its own room; the rug lies under the sofa.
+    const inLiving = [
+      ...container.querySelectorAll('[data-room="room-1"] [data-item]'),
+    ].map((entry) => entry.getAttribute("data-item"));
+    expect(inLiving).toEqual(["item-4", "item-2", "item-1"]);
+    expect(item("item-3").closest("[data-room]")?.getAttribute("data-room")).toBe(
+      "room-2",
+    );
+    expect(item("item-5").closest("[data-room]")).toBeNull();
+  });
+  it("selects a tapped room and toggles its lights", async () => {
     const { onAction } = await mount();
-    const lamp = button("Lamp");
-    expect(lamp.getAttribute("aria-pressed")).toBe("true");
-    expect(lamp.style.backgroundColor).toBe("rgb(255, 120, 40)");
-    expect(button("Spot").getAttribute("aria-pressed")).toBe("false");
-    await click(lamp);
-    await click(button("Kettle"));
+    const dock = () => container.querySelector("[data-dock]")!;
+    expect(dock().getAttribute("data-dock")).toBe("room-1");
+    await click(container.querySelector('[data-room="room-2"]')!);
+    // The pantry has no lights, so the tap only selects it.
+    expect(dock().getAttribute("data-dock")).toBe("room-2");
+    expect(dock().textContent).toContain("No lights");
+    expect(onAction).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('[data-room="room-2"] [data-outline="selected"]'),
+    ).not.toBeNull();
+    await click(container.querySelector('[data-room="room-1"]')!);
+    expect(dock().getAttribute("data-dock")).toBe("room-1");
+    // Without a group, the lamps that are on turn off.
     expect(onAction.mock.calls.map(([action]) => action)).toEqual([
       {
         domain: "light",
@@ -301,56 +396,141 @@ describe("the plan", () => {
         entityId: "light.lamp",
         label: "Lamp",
       },
+    ]);
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    expect(onAction).toHaveBeenCalledTimes(2);
+  });
+  it("docks the selected room's power, scenes, and a link to its page", async () => {
+    const hass = fixture();
+    const add = (id: string, state: string, attributes: HassEntity["attributes"]) => {
+      hass.states[id] = { ...hass.states["light.lamp"], entity_id: id, state, attributes };
+      hass.entities[id] = { entity_id: id, area_id: "living" };
+    };
+    add("light.living", "on", {
+      friendly_name: "Living lights",
+      entity_id: ["light.lamp", "light.spot"],
+    });
+    add("scene.evening", "unknown", { friendly_name: "Evening" });
+    add("scene.movie", "unknown", { friendly_name: "Movie" });
+    add("script.living_lighting", "off", { friendly_name: "Living lighting" });
+    const { onAction } = await mount({
+      hass,
+      controllers: new Set(["script.living_lighting"]),
+    });
+    const dock = container.querySelector("[data-dock]")!;
+    expect(dock.getAttribute("aria-label")).toBe("Selected room");
+    expect(dock.textContent).toContain("Living room");
+    expect(dock.textContent).toContain("1 on");
+    const power = button("Toggle the lights in Living room");
+    expect(power.getAttribute("aria-pressed")).toBe("true");
+    await click(power);
+    expect(
+      [...dock.querySelectorAll("[data-scene]")].map((scene) => scene.textContent),
+    ).toEqual(["Evening", "Movie"]);
+    await click(button("Movie"));
+    expect(onAction.mock.calls.map(([action]) => action)).toEqual([
       {
-        domain: "homeassistant",
-        service: "toggle",
-        entityId: "switch.kettle",
-        label: "Kettle",
+        domain: "script",
+        service: "turn_on",
+        entityId: "script.living_lighting",
+        label: "Living lights",
+        data: { variables: { command: "toggle" } },
+      },
+      {
+        domain: "script",
+        service: "turn_on",
+        entityId: "script.living_lighting",
+        label: "Movie",
+        data: { variables: { command: "set_scene", scene: "scene.movie" } },
       },
     ]);
+    const link = dock.querySelector<HTMLAnchorElement>("a")!;
+    expect(link.getAttribute("href")).toBe("/clacamieu/pieces/living");
+    expect(link.textContent).toBe("Open");
+    expect(link.getAttribute("aria-label")).toBe("Open Living room");
+    await click(link);
+    expect(location.pathname).toBe("/clacamieu/pieces/living");
   });
-  it("holds the markers while an action runs and shows its error", async () => {
-    await mount({ busy: true, error: "The action failed." });
-    expect(button("Lamp").disabled).toBe(true);
+  it("offers no power or page for a room without lights or an area", async () => {
+    await mount();
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    expect(button("Toggle the lights in Pantry").disabled).toBe(true);
+    expect(container.querySelector("[data-dock] a")).toBeNull();
+    expect(container.querySelector("[data-scene]")).toBeNull();
+  });
+  it("still toggles a switch from its marker", async () => {
+    const { onAction } = await mount();
+    await click(button("Kettle"));
+    expect(onAction).toHaveBeenCalledExactlyOnceWith({
+      domain: "homeassistant",
+      service: "toggle",
+      entityId: "switch.kettle",
+      label: "Kettle",
+    });
+  });
+  it("holds the controls while an action runs and shows its error", async () => {
+    const { onAction } = await mount({ busy: true, error: "The action failed." });
+    expect(button("Kettle").disabled).toBe(true);
+    expect(button("Toggle the lights in Living room").disabled).toBe(true);
+    await click(container.querySelector('[data-room="room-1"]')!);
+    expect(onAction).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "The action failed.",
     );
   });
-  it("shows only the chosen layer's markers", async () => {
+  it("shows only the chosen layer's markers, and lamps only on Lights", async () => {
     await mount();
-    expect(button("Lamp")).toBeDefined();
+    expect(button("Kettle")).toBeDefined();
     expect(container.querySelector('[aria-label="Window"]')).toBeNull();
     await click(button("Security"));
-    expect(button("Lamp")).toBeUndefined();
+    expect(button("Kettle")).toBeUndefined();
     expect(
       container.querySelector('[aria-label="Window, 1 open"]'),
     ).not.toBeNull();
-    expect(container.querySelector("circle[data-glow]")).toBeNull();
+    expect(container.querySelector("[data-glow]")).toBeNull();
+    expect(container.querySelector("[data-lamp]")).toBeNull();
   });
-  it("tints rooms by temperature and shows their readings on the Climate layer", async () => {
-    await mount();
+  it("tints rooms by temperature and docks their readings on the Climate layer", async () => {
+    const { onAction } = await mount();
     await click(button("Climate"));
-    const [living, pantry] = container.querySelectorAll("svg rect[fill]:not([stroke])");
-    expect(living.getAttribute("fill")).toContain("oklch(0.7 0.17 45) 24%");
-    expect(pantry.getAttribute("fill")).toBe("var(--card)");
-    expect(container.textContent).toContain("24.5°");
-    expect(container.textContent).toContain("900 ppm");
+    const fill = (id: string) =>
+      container.querySelector(`[data-floor="${id}"]`)!.getAttribute("fill");
+    expect(fill("room-1")).toBe(
+      "color-mix(in oklab, oklch(0.7 0.17 45) 38%, var(--plan-floor-1))",
+    );
+    expect(fill("room-2")).toBe("var(--plan-floor-2)");
+    expect(
+      container.querySelector('[data-room-pill="room-1"]')?.textContent,
+    ).toBe("Living room24.5° · 900 ppm");
     expect(
       container.querySelector('[aria-label="sensor.temperature 24.5 °C"]'),
     ).not.toBeNull();
+    const dock = () => container.querySelector("[data-dock]")!;
+    expect(dock().textContent).toContain("24.5° · 900 ppm");
+    expect(button("Toggle the lights in Living room")).toBeUndefined();
+    expect(dock().querySelector("a")?.getAttribute("href")).toBe(
+      "/clacamieu/pieces/living",
+    );
+    // Off the Lights layer a tap only selects.
+    await click(container.querySelector('[data-room="room-2"]')!);
+    expect(dock().textContent).toContain("No readings");
+    await click(container.querySelector('[data-room="room-1"]')!);
+    expect(onAction).not.toHaveBeenCalled();
   });
   it("marks rooms with an open window or motion on the Security layer", async () => {
     await mount();
     await click(button("Security"));
-    const walls = container.querySelectorAll("svg rect[stroke]");
-    expect(walls[0].getAttribute("stroke")).toBe("var(--destructive)");
-    expect(walls[1].getAttribute("stroke")).toBe("var(--foreground)");
-    expect(container.textContent).toContain("1 open");
+    const outline = (id: string) =>
+      container.querySelector(`[data-room="${id}"] [data-outline]`);
+    expect(outline("room-1")?.getAttribute("stroke")).toBe("var(--destructive)");
+    expect(outline("room-2")).toBeNull();
+    const dock = () => container.querySelector("[data-dock]")!;
+    expect(dock().textContent).toContain("1 open");
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    expect(dock().textContent).toContain("All clear");
     await click(button("Upstairs"));
-    expect(
-      container.querySelector("svg rect[stroke]")?.getAttribute("stroke"),
-    ).toBe("var(--air-fair)");
-    expect(container.textContent).toContain("Motion");
+    expect(outline("room-1")?.getAttribute("stroke")).toBe("var(--air-fair)");
+    expect(dock().textContent).toContain("Motion");
     expect(container.textContent).not.toContain("1 open");
   });
   it("switches floors, and hides the floor pills with a single floor", async () => {
@@ -400,7 +580,7 @@ describe("the plan", () => {
   it("keeps editing away from viewers", async () => {
     await mount({ onSave: undefined });
     expect(button("Edit floor plan")).toBeUndefined();
-    expect(button("Lamp")).toBeDefined();
+    expect(button("Toggle the lights in Living room")).toBeDefined();
   });
 });
 
@@ -500,6 +680,115 @@ describe("the editor", () => {
     expect(
       savedFloor(onSave).markers.map((entry) => entry.entity_id),
     ).not.toContain("light.lamp");
+  });
+  const furnished = () => {
+    const config = withPlan();
+    config.floorplan!.floors[0].items = [
+      { id: "item-1", kind: "sofa", x: 2, y: 1.5 },
+      { id: "item-2", kind: "bed", x: 5.5, y: 1.5, flip: true },
+    ];
+    return config;
+  };
+  const itemButton = (id: string) =>
+    container.querySelector<HTMLButtonElement>(`[data-item="${id}"]`)!;
+
+  it("shows furniture on the canvas and carries it with its room", async () => {
+    const { onSave } = await edit({ config: furnished() });
+    expect(itemButton("item-1").getAttribute("aria-label")).toBe("Sofa");
+    expect(itemButton("item-2").getAttribute("aria-label")).toBe("Bed");
+    await drag(roomButton("room-1"), 113, -260);
+    await click(button("Save"));
+    expect(savedFloor(onSave).items).toEqual([
+      { id: "item-1", kind: "sofa", x: 3.25, y: -1 },
+      { id: "item-2", kind: "bed", x: 5.5, y: 1.5, flip: true },
+    ]);
+  });
+  it("moves a dragged item in 0.1 m steps and shows where it is", async () => {
+    const { onSave } = await edit({ config: furnished() });
+    await drag(itemButton("item-1"), 127, 44);
+    expect(itemButton("item-1").getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Selected object");
+    expect(container.textContent).toContain("X 3.3 m · Y 1.9 m");
+    await click(button("Save"));
+    expect(savedFloor(onSave).items![0]).toEqual({
+      id: "item-1",
+      kind: "sofa",
+      x: 3.3,
+      y: 1.9,
+    });
+    expect(savedFloor(onSave).markers).toEqual(plan().floors[0].markers);
+  });
+  it("flips and removes the selected item", async () => {
+    const { onSave } = await edit({ config: furnished() });
+    await click(itemButton("item-1"));
+    expect(button("Flip").getAttribute("aria-pressed")).toBe("false");
+    await click(button("Flip"));
+    expect(button("Flip").getAttribute("aria-pressed")).toBe("true");
+    await click(itemButton("item-2"));
+    await click(button("Flip"));
+    expect(button("Flip").getAttribute("aria-pressed")).toBe("false");
+    await click(button("Remove"));
+    expect(itemButton("item-2")).toBeNull();
+    expect(container.textContent).not.toContain("Selected object");
+    await click(button("Save"));
+    expect(savedFloor(onSave).items).toEqual([
+      { id: "item-1", kind: "sofa", x: 2, y: 1.5, flip: true },
+    ]);
+  });
+  it("adds furniture in the middle of the selected room, or of the floor", async () => {
+    const { onSave } = await edit();
+    const add = () =>
+      [...container.querySelectorAll("section")]
+        .find(
+          (section) =>
+            section.querySelector("h2")?.textContent ===
+            "Add furniture or an object",
+        )!;
+    const kinds = () => add().querySelector("select")!;
+    expect(
+      [...kinds().querySelectorAll("option")].map((option) => option.textContent),
+    ).toEqual([
+      "Sofa",
+      "Coffee table",
+      "Dining table",
+      "Bed",
+      "Desk",
+      "Kitchen island",
+      "Monstera",
+      "Pilea",
+      "Rug",
+    ]);
+    const place = () =>
+      click(
+        [...add().querySelectorAll("button")].find(
+          (element) => element.textContent?.trim() === "Add",
+        )!,
+      );
+    await place();
+    expect(itemButton("item-1").getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("X 3.5 m · Y 1.5 m");
+    await click(roomButton("room-2"));
+    await type(kinds(), "monstera");
+    await place();
+    // The next one lands in the room the last one stands in.
+    await type(kinds(), "rug");
+    await place();
+    await click(button("Save"));
+    expect(savedFloor(onSave).items).toEqual([
+      { id: "item-1", kind: "sofa", x: 3.5, y: 1.5 },
+      { id: "item-2", kind: "monstera", x: 5.5, y: 1.5 },
+      { id: "item-3", kind: "rug", x: 5.5, y: 1.5 },
+    ]);
+  });
+  it("names furniture in French for a French user", async () => {
+    await mount({ hass: fixture(true, "fr"), config: furnished() });
+    await click(button("Modifier le plan"));
+    await click(itemButton("item-1"));
+    expect(itemButton("item-1").getAttribute("aria-label")).toBe("Canapé");
+    expect(container.textContent).toContain("Objet sélectionné");
+    expect(button("Inverser")).toBeDefined();
+    expect(container.textContent).toContain("Ajouter un meuble ou un objet");
+    expect(container.textContent).toContain("Îlot de cuisine");
   });
   it("edits a selected room's size, position, area, and name", async () => {
     const { onSave } = await edit();
@@ -718,14 +1007,16 @@ describe("the Plan page in Maison", () => {
       (await open("/plus", false, plan())).shadow.querySelector(link),
     ).not.toBeNull();
   });
-  it("opens under More and toggles a light through Home Assistant", async () => {
+  it("opens under More and toggles a room's lights through Home Assistant", async () => {
     const { shadow, hass } = await open("/plus/plan", false, plan());
     expect(
       shadow.querySelector('.bottom-nav [aria-current="page"]')?.textContent,
     ).toBe("More");
     expect(shadow.querySelector('[aria-label="Edit floor plan"]')).toBeNull();
     await act(async () => {
-      shadow.querySelector<HTMLButtonElement>('[aria-label="Lamp"]')!.click();
+      shadow
+        .querySelector<HTMLButtonElement>('[data-room-pill="room-1"]')!
+        .click();
     });
     expect(hass.callService).toHaveBeenCalledExactlyOnceWith(
       "light",
