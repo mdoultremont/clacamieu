@@ -183,9 +183,9 @@ const config: DashboardConfig = {
 
 describe("geometry", () => {
   it("snaps to the grid without float noise", () => {
-    expect(snapMeters(1.13)).toBe(1.25);
-    expect(snapMeters(1.12)).toBe(1);
-    expect(snapMeters(-0.9)).toBe(-1);
+    expect(snapMeters(1.13)).toBe(1.2);
+    expect(snapMeters(1.09)).toBe(1);
+    expect(snapMeters(-0.9)).toBe(-0.8);
     expect(snapMeters(0.3, 0.1)).toBe(0.3);
     expect(snapMeters(2.449, 0.1)).toBe(2.4);
   });
@@ -237,7 +237,7 @@ describe("geometry", () => {
     expect(nextRoomPosition(floor(), 4, 3)).toEqual({ x: 0, y: 0 });
     const rooms = [room("a", 0, 1, 4, 3), room("b", 4, 2, 3.1, 2)];
     const next = nextRoomPosition(floor(rooms), 3, 3);
-    expect(next).toEqual({ x: 7.25, y: 1 });
+    expect(next).toEqual({ x: 7.2, y: 1 });
     expect(
       rooms.some(
         (other) =>
@@ -431,8 +431,8 @@ describe("furniture", () => {
     ).toEqual([{ ...sofa, id: "ok", rotation: 180 }]);
   });
   it("gives every kind a default size", () => {
-    expect(itemDefaultSize("sofa")).toEqual({ width: 2.1, depth: 0.9 });
-    expect(itemDefaultSize("l_sofa")).toEqual({ width: 2.6, depth: 1.75 });
+    expect(itemDefaultSize("sofa")).toEqual({ width: 2.2, depth: 1 });
+    expect(itemDefaultSize("l_sofa")).toEqual({ width: 2.6, depth: 1.8 });
     expect(itemDefaultSize("bed")).toEqual({ width: 1.6, depth: 2 });
     expect(itemDefaultSize("pilea")).toEqual({ width: 0.4, depth: 0.4 });
     expect(itemSize({ id: "i", kind: "bed", x: 0, y: 0, width: 0.9 })).toEqual({
@@ -442,9 +442,9 @@ describe("furniture", () => {
   });
   it("swaps a footprint's width and depth on a quarter turn", () => {
     const sofa = { id: "i", kind: "sofa" as const, x: 0, y: 0 };
-    expect(itemFootprint(sofa)).toEqual({ width: 2.1, depth: 0.9 });
-    expect(itemFootprint({ ...sofa, rotation: 90 })).toEqual({ width: 0.9, depth: 2.1 });
-    expect(itemFootprint({ ...sofa, rotation: 180 })).toEqual({ width: 2.1, depth: 0.9 });
+    expect(itemFootprint(sofa)).toEqual({ width: 2.2, depth: 1 });
+    expect(itemFootprint({ ...sofa, rotation: 90 })).toEqual({ width: 1, depth: 2.2 });
+    expect(itemFootprint({ ...sofa, rotation: 180 })).toEqual({ width: 2.2, depth: 1 });
     expect(
       itemFootprint({ ...sofa, rotation: 270, width: 3, depth: 1 }),
     ).toEqual({ width: 1, depth: 3 });

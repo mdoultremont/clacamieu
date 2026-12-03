@@ -524,8 +524,8 @@ function EditorCanvas({
         other.id === item.id
           ? {
               ...other,
-              x: clampCoordinate(snapMeters(item.x + dx, 0.1)),
-              y: clampCoordinate(snapMeters(item.y + dy, 0.1)),
+              x: clampCoordinate(snapMeters(item.x + dx)),
+              y: clampCoordinate(snapMeters(item.y + dy)),
             }
           : other,
       ),
@@ -553,8 +553,8 @@ function EditorCanvas({
           item.entity_id === marker.entity_id
             ? {
                 ...item,
-                x: clampCoordinate(snapMeters(marker.x + dx, 0.1)),
-                y: clampCoordinate(snapMeters(marker.y + dy, 0.1)),
+                x: clampCoordinate(snapMeters(marker.x + dx)),
+                y: clampCoordinate(snapMeters(marker.y + dy)),
               }
             : item,
         ),
@@ -581,7 +581,7 @@ function EditorCanvas({
               {bounds.width <= 60 && bounds.height <= 60 && (
                 <path
                   data-grid="minor"
-                  d={gridPath(bounds, 0.25)}
+                  d={gridPath(bounds, 0.2)}
                   fill="none"
                   stroke="var(--border)"
                   strokeOpacity="0.6"
@@ -796,7 +796,7 @@ const selectClass =
 function NumberField({
   label,
   value,
-  step = 0.25,
+  step = 0.2,
   min,
   max,
   onChange,
@@ -1028,7 +1028,7 @@ function SelectedItem({
     <NumberField
       label={label}
       value={size[key]}
-      step={0.1}
+      step={0.2}
       min={minItemSide}
       max={maxItemSide}
       onChange={(value) => onEdit({ ...item, [key]: clampItemSide(value) })}
@@ -1055,7 +1055,7 @@ function SelectedItem({
           <NumberField
             label={t.floorplanSize}
             value={size.width}
-            step={0.1}
+            step={0.2}
             min={minItemSide}
             max={maxItemSide}
             onChange={(value) =>
@@ -1192,8 +1192,8 @@ function PlaceEntity({
               };
               onPlace(
                 chosen.id,
-                clampCoordinate(snapMeters(target.x + target.width / 2, 0.1)),
-                clampCoordinate(snapMeters(target.y + target.height / 2, 0.1)),
+                clampCoordinate(snapMeters(target.x + target.width / 2)),
+                clampCoordinate(snapMeters(target.y + target.height / 2)),
               );
             }}
           >
@@ -1256,8 +1256,8 @@ function AddItem({
               items.map((item) => item.id),
             ),
             kind,
-            x: clampCoordinate(snapMeters(target.x + target.width / 2, 0.1)),
-            y: clampCoordinate(snapMeters(target.y + target.height / 2, 0.1)),
+            x: clampCoordinate(snapMeters(target.x + target.width / 2)),
+            y: clampCoordinate(snapMeters(target.y + target.height / 2)),
           });
         }}
       >

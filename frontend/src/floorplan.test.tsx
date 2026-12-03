@@ -752,13 +752,13 @@ describe("the editor", () => {
   const roomButton = (id: string) =>
     container.querySelector<HTMLButtonElement>(`[data-room="${id}"]`)!;
 
-  it("draws a 1 m grid over a 0.25 m grid", async () => {
+  it("draws a 1 m grid over a 0.2 m grid", async () => {
     await edit();
     const major = container.querySelector('path[data-grid="major"]')!;
     const minor = container.querySelector('path[data-grid="minor"]')!;
     // 12 vertical and 8 horizontal lines frame -2..9 by -2..5 m.
     expect(major.getAttribute("d")!.split("M")).toHaveLength(21);
-    expect(minor.getAttribute("d")).toContain("M-1.75 -2V5");
+    expect(minor.getAttribute("d")).toContain("M-1.8 -2V5");
     expect(container.textContent).toContain("4 × 3 m");
   });
   it("selects a room on a tap and shows its measurements", async () => {
@@ -773,21 +773,21 @@ describe("the editor", () => {
     );
     expect(button("Resize Living room")).toBeDefined();
   });
-  it("moves a dragged room on the 0.25 m grid and carries what stands in it", async () => {
+  it("moves a dragged room on the 0.2 m grid and carries what stands in it", async () => {
     const { onSave } = await edit();
     await drag(roomButton("room-1"), 113, -260);
     expect(roomButton("room-1").getAttribute("aria-pressed")).toBe("true");
-    expect(field("X (m)").value).toBe("1.25");
-    expect(field("Y (m)").value).toBe("-2.5");
+    expect(field("X (m)").value).toBe("1.2");
+    expect(field("Y (m)").value).toBe("-2.6");
     await click(button("Save"));
     const floor = savedFloor(onSave);
-    expect(floor.rooms[0]).toMatchObject({ x: 1.25, y: -2.5 });
+    expect(floor.rooms[0]).toMatchObject({ x: 1.2, y: -2.6 });
     expect(floor.rooms[1]).toMatchObject({ x: 4, y: 0 });
     expect(floor.markers).toEqual([
-      { entity_id: "light.lamp", x: 2.25, y: -1.5 },
-      { entity_id: "light.spot", x: 4.25, y: -0.5 },
-      { entity_id: "binary_sensor.window", x: 3.25, y: -2.5 },
-      { entity_id: "sensor.temperature", x: 3.25, y: -0.5 },
+      { entity_id: "light.lamp", x: 2.2, y: -1.6 },
+      { entity_id: "light.spot", x: 4.2, y: -0.6 },
+      { entity_id: "binary_sensor.window", x: 3.2, y: -2.6 },
+      { entity_id: "sensor.temperature", x: 3.2, y: -0.6 },
       { entity_id: "switch.kettle", x: 5.5, y: 1.5 },
     ]);
   });
@@ -816,23 +816,23 @@ describe("the editor", () => {
     const { onSave } = await edit();
     await click(roomButton("room-2"));
     await drag(button("Resize Pantry"), 160, -400);
-    expect(roomButton("room-2").textContent).toContain("4.5 × 0.5 m");
-    expect(field("Width (m)").value).toBe("4.5");
+    expect(roomButton("room-2").textContent).toContain("4.6 × 0.5 m");
+    expect(field("Width (m)").value).toBe("4.6");
     await click(button("Save"));
     expect(savedFloor(onSave).rooms[1]).toMatchObject({
       x: 4,
       y: 0,
-      width: 4.5,
+      width: 4.6,
       height: 0.5,
     });
   });
-  it("moves a dragged marker in 0.1 m steps and shows where it is", async () => {
+  it("moves a dragged marker on the 0.2 m grid and shows where it is", async () => {
     const { onSave } = await edit();
     const marker = container.querySelector('[data-marker="light.lamp"]')!;
     await drag(marker, 127, 44);
     expect(marker.getAttribute("aria-pressed")).toBe("true");
     expect(container.textContent).toContain("Selected entity");
-    expect(container.textContent).toContain("X 2.3 m · Y 1.4 m");
+    expect(container.textContent).toContain("X 2.2 m · Y 1.4 m");
     await click(button("Remove from plan"));
     expect(container.querySelector('[data-marker="light.lamp"]')).toBeNull();
     await click(button("Save"));
@@ -858,22 +858,22 @@ describe("the editor", () => {
     await drag(roomButton("room-1"), 113, -260);
     await click(button("Save"));
     expect(savedFloor(onSave).items).toEqual([
-      { id: "item-1", kind: "sofa", x: 3.25, y: -1 },
+      { id: "item-1", kind: "sofa", x: 3.2, y: -1.1 },
       { id: "item-2", kind: "bed", x: 5.5, y: 1.5, flip: true },
     ]);
   });
-  it("moves a dragged item in 0.1 m steps and shows where it is", async () => {
+  it("moves a dragged item on the 0.2 m grid and shows where it is", async () => {
     const { onSave } = await edit({ config: furnished() });
     await drag(itemButton("item-1"), 127, 44);
     expect(itemButton("item-1").getAttribute("aria-pressed")).toBe("true");
     expect(container.textContent).toContain("Selected object");
-    expect(container.textContent).toContain("X 3.3 m · Y 1.9 m");
+    expect(container.textContent).toContain("X 3.2 m · Y 2 m");
     await click(button("Save"));
     expect(savedFloor(onSave).items![0]).toEqual({
       id: "item-1",
       kind: "sofa",
-      x: 3.3,
-      y: 1.9,
+      x: 3.2,
+      y: 2,
     });
     expect(savedFloor(onSave).markers).toEqual(plan().floors[0].markers);
   });
@@ -911,8 +911,8 @@ describe("the editor", () => {
       (["width", "height"] as const).map((side) =>
         Number.parseFloat(itemButton(id).style[side]),
       );
-    expect(size("item-1")[0]).toBeCloseTo((2.1 / 11) * 100);
-    expect(size("item-1")[1]).toBeCloseTo((0.9 / 7) * 100);
+    expect(size("item-1")[0]).toBeCloseTo((2.2 / 11) * 100);
+    expect(size("item-1")[1]).toBeCloseTo((1 / 7) * 100);
     expect(size("item-2")[0]).toBeCloseTo((1.6 / 11) * 100);
     expect(size("item-2")[1]).toBeCloseTo((2 / 7) * 100);
     expect(size("item-3")[0]).toBeCloseTo((2 / 11) * 100);
@@ -926,11 +926,11 @@ describe("the editor", () => {
     const angle = () => container.querySelector("[data-rotation]")!.textContent;
     const height = () => Number.parseFloat(itemButton("item-1").style.height);
     expect(angle()).toBe("0°");
-    expect(container.textContent).toContain("2.1 × 0.9 m");
+    expect(container.textContent).toContain("2.2 × 1 m");
     await click(button("Rotate 90°"));
     expect(angle()).toBe("90°");
-    expect(container.textContent).toContain("0.9 × 2.1 m");
-    expect(height()).toBeCloseTo((2.1 / 7) * 100);
+    expect(container.textContent).toContain("1 × 2.2 m");
+    expect(height()).toBeCloseTo((2.2 / 7) * 100);
     await click(button("Rotate 90°"));
     await click(button("Rotate 90°"));
     expect(angle()).toBe("270°");
@@ -961,9 +961,9 @@ describe("the editor", () => {
     const { onSave } = await edit({ config: furnished() });
     await click(itemButton("item-1"));
     const width = field("Width (m)");
-    expect(width.value).toBe("2.1");
-    expect(field("Depth (m)").value).toBe("0.9");
-    expect([width.min, width.max, width.step]).toEqual(["0.2", "20", "0.1"]);
+    expect(width.value).toBe("2.2");
+    expect(field("Depth (m)").value).toBe("1");
+    expect([width.min, width.max, width.step]).toEqual(["0.2", "20", "0.2"]);
     await type(width, "3");
     expect(Number.parseFloat(itemButton("item-1").style.width)).toBeCloseTo(
       (3 / 11) * 100,
@@ -985,7 +985,7 @@ describe("the editor", () => {
     const { onSave } = await edit({ config });
     await click(itemButton("item-1"));
     expect(button("Rotate 90°")).toBeUndefined();
-    expect(field("Size (m)").value).toBe("0.55");
+    expect(field("Size (m)").value).toBe("0.6");
     await type(field("Size (m)"), "0.8");
     await click(button("Save"));
     expect(savedFloor(onSave).items).toEqual([
@@ -1024,7 +1024,7 @@ describe("the editor", () => {
       );
     await place();
     expect(itemButton("item-1").getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("X 3.5 m · Y 1.5 m");
+    expect(container.textContent).toContain("X 3.6 m · Y 1.6 m");
     await click(roomButton("room-2"));
     await type(kinds(), "monstera");
     await place();
@@ -1033,9 +1033,9 @@ describe("the editor", () => {
     await place();
     await click(button("Save"));
     expect(savedFloor(onSave).items).toEqual([
-      { id: "item-1", kind: "sofa", x: 3.5, y: 1.5 },
-      { id: "item-2", kind: "monstera", x: 5.5, y: 1.5 },
-      { id: "item-3", kind: "rug", x: 5.5, y: 1.5 },
+      { id: "item-1", kind: "sofa", x: 3.6, y: 1.6 },
+      { id: "item-2", kind: "monstera", x: 5.6, y: 1.6 },
+      { id: "item-3", kind: "rug", x: 5.6, y: 1.6 },
     ]);
   });
   it("names furniture in French for a French user", async () => {
@@ -1121,8 +1121,8 @@ describe("the editor", () => {
     await click(button("Add"));
     await click(button("Save"));
     expect(savedFloor(onSave).rooms.slice(2)).toEqual([
-      { id: "room-3", area_id: "office", x: 7, y: 0, width: 2.5, height: 0.5 },
-      { id: "room-4", label: "Hall", x: 9.5, y: 0, width: 2.5, height: 0.5 },
+      { id: "room-3", area_id: "office", x: 7, y: 0, width: 2.6, height: 0.5 },
+      { id: "room-4", label: "Hall", x: 9.6, y: 0, width: 2.6, height: 0.5 },
     ]);
   });
   it("places an entity in the middle of the selected room, lights first", async () => {
@@ -1151,13 +1151,13 @@ describe("the editor", () => {
         .querySelector('[data-marker="light.hood"]')
         ?.getAttribute("aria-pressed"),
     ).toBe("true");
-    expect(container.textContent).toContain("X 2 m · Y 1.5 m");
+    expect(container.textContent).toContain("X 2 m · Y 1.6 m");
     expect(options()).not.toContain("light.hood");
     await click(button("Save"));
     expect(savedFloor(onSave).markers.at(-1)).toEqual({
       entity_id: "light.hood",
       x: 2,
-      y: 1.5,
+      y: 1.6,
     });
   });
   it("says so when nothing is left to place", async () => {

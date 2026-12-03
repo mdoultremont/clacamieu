@@ -22,8 +22,8 @@ export const minRoomSide = 0.5;
 export const maxRoomSide = 50;
 export const maxCoordinate = 200;
 
-/** Rounds to the editor's grid, without the float noise of a plain multiply. */
-export function snapMeters(value: number, step = 0.25): number {
+/** Rounds to the editor's 20 cm grid, without the float noise of a plain multiply. */
+export function snapMeters(value: number, step = 0.2): number {
   return Math.round(Math.round(value / step) * step * 1000) / 1000;
 }
 
@@ -48,14 +48,14 @@ export interface ItemSize {
 }
 
 const itemSizes: Record<FloorplanItemKind, ItemSize> = {
-  sofa: { width: 2.1, depth: 0.9 },
-  l_sofa: { width: 2.6, depth: 1.75 },
-  coffee_table: { width: 1.1, depth: 0.6 },
-  dining_table: { width: 1.8, depth: 0.9 },
+  sofa: { width: 2.2, depth: 1.0 },
+  l_sofa: { width: 2.6, depth: 1.8 },
+  coffee_table: { width: 1.2, depth: 0.6 },
+  dining_table: { width: 1.8, depth: 1.0 },
   bed: { width: 1.6, depth: 2.0 },
-  desk: { width: 1.4, depth: 0.7 },
-  kitchen_island: { width: 2.0, depth: 0.9 },
-  monstera: { width: 0.55, depth: 0.55 },
+  desk: { width: 1.4, depth: 0.8 },
+  kitchen_island: { width: 2.0, depth: 1.0 },
+  monstera: { width: 0.6, depth: 0.6 },
   pilea: { width: 0.4, depth: 0.4 },
   rug: { width: 2.4, depth: 1.6 },
 };
@@ -239,7 +239,7 @@ export function nextRoomPosition(
   height: number,
 ): { x: number; y: number } {
   if (!floor.rooms.length) return { x: 0, y: 0 };
-  const grid = (value: number) => snapMeters(Math.ceil(value / 0.25 - 1e-9) * 0.25);
+  const grid = (value: number) => snapMeters(Math.ceil(value / 0.2 - 1e-9) * 0.2);
   const right = grid(Math.max(...floor.rooms.map((room) => room.x + room.width)));
   const top = snapMeters(Math.min(...floor.rooms.map((room) => room.y)));
   const beside = { x: right, y: top, width, height };
