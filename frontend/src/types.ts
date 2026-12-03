@@ -109,11 +109,41 @@ export const vacuumSections = [
 ] as const;
 export type VacuumSection = (typeof vacuumSections)[number];
 
+/** A rectangular room on a floor, in meters from the floor's origin. */
+export interface FloorplanRoom {
+  id: string;
+  area_id?: string;
+  /** The room's name on the plan, in place of its area name. */
+  label?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FloorplanMarker {
+  entity_id: string;
+  x: number;
+  y: number;
+}
+
+export interface FloorplanFloor {
+  id: string;
+  name: string;
+  rooms: FloorplanRoom[];
+  markers: FloorplanMarker[];
+}
+
+export interface FloorplanConfig {
+  floors: FloorplanFloor[];
+}
+
 export interface DashboardConfig {
   home_cards: HomeCard[] | null;
   rooms: RoomConfig[] | null;
   security?: SecurityConfig | null;
   vacuum?: VacuumConfig | null;
+  floorplan?: FloorplanConfig | null;
 }
 
 export interface PanelInfo {

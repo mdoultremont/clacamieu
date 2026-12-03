@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -13,6 +14,7 @@ from homeassistant.helpers import config_validation as cv
 from custom_components.clacamieu.const import DOMAIN
 
 from .models import (
+    CONF_FLOORPLAN,
     CONF_HOME_CARDS,
     CONF_ROOMS,
     CONF_SECURITY,
@@ -38,6 +40,13 @@ MAX_ENTITIES = 500
 ENTITY_DISPLAYS = ("control", "power", "cycle", "hidden")
 VACUUM_SECTIONS = ("shortcuts", "rooms", "maintenance", "station", "statistics")
 MAX_NAME_LENGTH = 100
+MAX_FLOORS = 20
+MAX_FLOOR_ROOMS = 200
+MAX_FLOOR_MARKERS = 500
+MAX_ID_LENGTH = 100
+MAX_COORDINATE = 200.0
+MIN_ROOM_SIDE = 0.5
+MAX_ROOM_SIDE = 50.0
 
 
 def _unique(key: str) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
@@ -58,6 +67,26 @@ def _domain_entity(domain: str) -> Callable[[str], str]:
         return entity_id
 
     return validate
+
+
+def _real(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise vol.Invalid("Expected a number")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise vol.Invalid("Expected a finite number")
+    return value
+
+
+def _metres(minimum: float, maximum: float) -> vol.All:
+    # Range runs before Coerce so an integer too large for a float is rejected
+    # instead of raising OverflowError.
+    return vol.All(_real, vol.Range(min=minimum, max=maximum), vol.Coerce(float))
+
+
+def _area_or_label(room: dict[str, Any]) -> dict[str, Any]:
+    if "area_id" not in room and "label" not in room:
+        raise vol.Invalid("Room needs an area_id or a label")
+    return room
 
 
 CARD_SCHEMA = vol.Any(
@@ -150,6 +179,52 @@ ROOM_SCHEMA = vol.Schema(
         },
     }
 )
+_ID = vol.All(str, vol.Length(min=1, max=MAX_ID_LENGTH))
+_NAME = vol.All(str, vol.Strip, vol.Length(min=1, max=MAX_NAME_LENGTH))
+_POSITION = _metres(-MAX_COORDINATE, MAX_COORDINATE)
+_SIDE = _metres(MIN_ROOM_SIDE, MAX_ROOM_SIDE)
+FLOORPLAN_ROOM_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Required("id"): _ID,
+            vol.Optional("area_id"): _ID,
+            vol.Optional("label"): _NAME,
+            vol.Required("x"): _POSITION,
+            vol.Required("y"): _POSITION,
+            vol.Required("width"): _SIDE,
+            vol.Required("height"): _SIDE,
+        }
+    ),
+    _area_or_label,
+)
+FLOORPLAN_MARKER_SCHEMA = vol.Schema(
+    {
+        vol.Required("entity_id"): cv.entity_id,
+        vol.Required("x"): _POSITION,
+        vol.Required("y"): _POSITION,
+    }
+)
+FLOOR_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): _ID,
+        vol.Required("name"): _NAME,
+        vol.Required("rooms"): vol.All(
+            [FLOORPLAN_ROOM_SCHEMA], vol.Length(max=MAX_FLOOR_ROOMS), _unique("id")
+        ),
+        vol.Required("markers"): vol.All(
+            [FLOORPLAN_MARKER_SCHEMA],
+            vol.Length(max=MAX_FLOOR_MARKERS),
+            _unique("entity_id"),
+        ),
+    }
+)
+FLOORPLAN_SCHEMA = vol.Schema(
+    {
+        vol.Required("floors"): vol.All(
+            [FLOOR_SCHEMA], vol.Length(max=MAX_FLOORS), _unique("id")
+        ),
+    }
+)
 
 
 @callback
@@ -186,6 +261,7 @@ def ws_get_config(
         ),
         vol.Optional(CONF_SECURITY, default=None): vol.Any(None, SECURITY_SCHEMA),
         vol.Optional(CONF_VACUUM, default=None): vol.Any(None, VACUUM_SCHEMA),
+        vol.Optional(CONF_FLOORPLAN, default=None): vol.Any(None, FLOORPLAN_SCHEMA),
     }
 )
 @websocket_api.require_admin
@@ -200,10 +276,16 @@ async def ws_update_config(
         )
         return
     areas = ar.async_get(hass)
-    if unknown := [
+    area_ids = [room["area_id"] for room in msg[CONF_ROOMS] or []] + [
         room["area_id"]
-        for room in msg[CONF_ROOMS] or []
-        if areas.async_get_area(room["area_id"]) is None
+        for floor in (msg[CONF_FLOORPLAN] or {}).get("floors", [])
+        for room in floor["rooms"]
+        if "area_id" in room
+    ]
+    if unknown := [
+        area_id
+        for area_id in dict.fromkeys(area_ids)
+        if areas.async_get_area(area_id) is None
     ]:
         connection.send_error(
             msg["id"],

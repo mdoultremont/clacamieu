@@ -44,3 +44,7 @@ Its French name is Confort.
 **Garden**
 The Maison page for weather forecasts, outdoor climate sensors, and watering valves.
 Its French name is Jardin.
+
+**Floor plan**
+The Maison page that shows an interactive multi-layer plan of the home's floors, rooms, lights, climate readings, and security openings. Admins draw and edit floors, room dimensions in meters, and entity markers directly inside Maison.
+Its French name is Plan.

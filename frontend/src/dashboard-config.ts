@@ -2,6 +2,10 @@ import { isEntityDisplay } from "./room-display";
 import {
   vacuumSections,
   type DashboardConfig,
+  type FloorplanConfig,
+  type FloorplanFloor,
+  type FloorplanMarker,
+  type FloorplanRoom,
   type HomeCard,
   type RoomConfig,
   type RoomEntityConfig,
@@ -124,6 +128,74 @@ function parseVacuum(value: unknown): VacuumConfig | null {
   return sections && { sections };
 }
 
+const within = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= min &&
+  value <= max;
+const position = (value: unknown) => within(value, -200, 200);
+const side = (value: unknown) => within(value, 0.5, 50);
+const identifier = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 100;
+
+function parseFloorplanRoom(value: unknown): FloorplanRoom | null {
+  if (
+    !record(value) ||
+    !identifier(value.id) ||
+    !position(value.x) ||
+    !position(value.y) ||
+    !side(value.width) ||
+    !side(value.height)
+  )
+    return null;
+  if (value.area_id !== undefined && !identifier(value.area_id)) return null;
+  const label = typeof value.label === "string" ? value.label.trim() : "";
+  if (value.area_id === undefined && !label) return null;
+  return {
+    id: value.id,
+    ...(value.area_id !== undefined && { area_id: value.area_id }),
+    ...(label && { label }),
+    x: value.x as number,
+    y: value.y as number,
+    width: value.width as number,
+    height: value.height as number,
+  };
+}
+
+function parseFloorplanMarker(value: unknown): FloorplanMarker | null {
+  return record(value) &&
+    entityId(value.entity_id) &&
+    position(value.x) &&
+    position(value.y)
+    ? {
+        entity_id: value.entity_id,
+        x: value.x as number,
+        y: value.y as number,
+      }
+    : null;
+}
+
+function parseFloor(value: unknown): FloorplanFloor | null {
+  if (!record(value) || !identifier(value.id)) return null;
+  const name = typeof value.name === "string" ? value.name.trim() : "";
+  const rooms = parseList(value.rooms, parseFloorplanRoom, (room) => room.id);
+  const markers = parseList(
+    value.markers,
+    parseFloorplanMarker,
+    (marker) => marker.entity_id,
+  );
+  return name && rooms && markers
+    ? { id: value.id, name, rooms, markers }
+    : null;
+}
+
+function parseFloorplan(value: unknown): FloorplanConfig | null {
+  const floors = record(value)
+    ? parseList(value.floors, parseFloor, (floor) => floor.id)
+    : null;
+  return floors && { floors };
+}
+
 function parseList<T>(
   value: unknown,
   parse: (item: unknown) => T | null,
@@ -143,10 +215,12 @@ export function parseDashboardConfig(value: unknown): DashboardConfig {
   if (!record(value)) return { home_cards: null, rooms: null };
   const security = parseSecurity(value.security);
   const vacuum = parseVacuum(value.vacuum);
+  const floorplan = parseFloorplan(value.floorplan);
   return {
     home_cards: parseList(value.home_cards, parseCard, (card) => card.id),
     rooms: parseList(value.rooms, parseRoom, (room) => room.area_id),
     ...(security && { security }),
     ...(vacuum && { vacuum }),
+    ...(floorplan && { floorplan }),
   };
 }

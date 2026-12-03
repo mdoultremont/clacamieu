@@ -3,6 +3,7 @@ import {
   ChevronRight,
   House,
   LayoutDashboard,
+  Map as MapIcon,
   Menu,
   Settings,
   Bot,
@@ -129,6 +130,16 @@ export function More({
             title: t.garden,
             summary: t.gardenSummary,
             icon: Sprout,
+          },
+        ]
+      : []),
+    ...(config.floorplan?.floors.length || hass.user.is_admin
+      ? [
+          {
+            screen: "floorplan" as const,
+            title: t.floorplan,
+            summary: t.floorplanSummary,
+            icon: MapIcon,
           },
         ]
       : []),

@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components import panel_custom
 from homeassistant.components.frontend import DATA_PANELS
@@ -20,6 +21,7 @@ from custom_components.clacamieu.const import (
     CONFIGURATION_TYPE_DASHBOARD,
     DOMAIN,
 )
+from custom_components.clacamieu.dashboard.websocket import FLOORPLAN_SCHEMA
 
 
 async def _setup_dashboard(hass: HomeAssistant) -> MockConfigEntry:
@@ -158,6 +160,7 @@ async def test_settings_default_and_round_trip(
         "rooms": None,
         "security": None,
         "vacuum": None,
+        "floorplan": None,
     }
     config = {
         "home_cards": [
@@ -199,11 +202,24 @@ async def test_settings_default_and_round_trip(
         ],
         "security": {"hidden_entity_ids": ["binary_sensor.spare_door"]},
         "vacuum": {"sections": ["statistics", "shortcuts"]},
+        "floorplan": None,
     }
     for saved in (
         config,
-        {"home_cards": [], "rooms": [], "security": None, "vacuum": None},
-        {"home_cards": None, "rooms": None, "security": None, "vacuum": None},
+        {
+            "home_cards": [],
+            "rooms": [],
+            "security": None,
+            "vacuum": None,
+            "floorplan": {"floors": []},
+        },
+        {
+            "home_cards": None,
+            "rooms": None,
+            "security": None,
+            "vacuum": None,
+            "floorplan": None,
+        },
     ):
         updated = await _ws(
             hass, hass_ws_client, {"type": "clacamieu/dashboard/config/update", **saved}
@@ -243,7 +259,224 @@ async def test_settings_migrate_v1_store(
         "rooms": [{"area_id": area_id} for area_id in area_ids] or None,
         "security": None,
         "vacuum": None,
+        "floorplan": None,
     }
+
+
+def _floorplan(kitchen_area_id: str) -> dict[str, Any]:
+    return {
+        "floors": [
+            {
+                "id": "ground",
+                "name": "Ground floor",
+                "rooms": [
+                    {
+                        "id": "kitchen",
+                        "area_id": kitchen_area_id,
+                        "x": 0.0,
+                        "y": -1.5,
+                        "width": 4.5,
+                        "height": 3.5,
+                    },
+                    {
+                        "id": "hall",
+                        "label": "Hall",
+                        "x": 4.5,
+                        "y": 0.0,
+                        "width": 2.0,
+                        "height": 0.5,
+                    },
+                ],
+                "markers": [
+                    {"entity_id": "light.kitchen", "x": 2.25, "y": 1.75},
+                    {"entity_id": "sensor.missing", "x": -200.0, "y": 200.0},
+                ],
+            },
+            {"id": "first", "name": "First floor", "rooms": [], "markers": []},
+        ]
+    }
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_floorplan_survives_a_dashboard_reload(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A saved floorplan is read back unchanged, also after a reload."""
+    kitchen = ar.async_get(hass).async_create("Kitchen")
+    entry = await _setup_dashboard(hass)
+    floorplan = _floorplan(kitchen.id)
+    sent = _floorplan(kitchen.id)
+    sent["floors"][0]["name"] = "  Ground floor "
+    sent["floors"][0]["rooms"][1].update(label=" Hall ", x=4.5, width=2)
+
+    updated = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": None,
+            "floorplan": sent,
+        },
+    )
+    assert updated["result"]["floorplan"] == floorplan
+    width = updated["result"]["floorplan"]["floors"][0]["rooms"][1]["width"]
+    assert isinstance(width, float)
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert read_back["result"]["floorplan"] == floorplan
+    await hass.async_block_till_done()
+    assert hass_storage["clacamieu.dashboard"]["version"] == 2
+    assert hass_storage["clacamieu.dashboard"]["data"]["floorplan"] == floorplan
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert reloaded["result"]["floorplan"] == floorplan
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_settings_stored_before_the_floorplan_load_without_one(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+) -> None:
+    """A current-version store written before the floorplan existed still loads."""
+    hass_storage["clacamieu.dashboard"] = {
+        "version": 2,
+        "minor_version": 1,
+        "key": "clacamieu.dashboard",
+        "data": {
+            "home_cards": [{"id": "summary", "type": "summary"}],
+            "rooms": None,
+            "security": None,
+            "vacuum": {"sections": ["rooms"]},
+            "cycle_dismissals": {},
+        },
+    }
+    await _setup_dashboard(hass)
+    result = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert result["result"] == {
+        "home_cards": [{"id": "summary", "type": "summary"}],
+        "rooms": None,
+        "security": None,
+        "vacuum": {"sections": ["rooms"]},
+        "floorplan": None,
+    }
+
+
+def _floor(**changes: Any) -> dict[str, Any]:
+    return {"id": "ground", "name": "Ground", "rooms": [], "markers": [], **changes}
+
+
+def _room(**changes: Any) -> dict[str, Any]:
+    room = {"id": "a", "label": "A", "x": 0, "y": 0, "width": 3, "height": 3}
+    return {key: value for key, value in {**room, **changes}.items() if value != ...}
+
+
+def _marker(**changes: Any) -> dict[str, Any]:
+    return {"entity_id": "light.a", "x": 0, "y": 0, **changes}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+@pytest.mark.parametrize(
+    "floors",
+    [
+        "ground",
+        [_floor(), _floor(name="Again")],
+        [_floor(id="")],
+        [_floor(id="a" * 101)],
+        [_floor(name=" ")],
+        [_floor(name="a" * 101)],
+        [_floor(extra=True)],
+        [{"id": "ground", "name": "Ground", "rooms": []}],
+        [_floor(id=str(i)) for i in range(21)],
+        [_floor(rooms=[_room(), _room(label="B")])],
+        [_floor(rooms=[_room(label=...)])],
+        [_floor(rooms=[_room(label=" ")])],
+        [_floor(rooms=[_room(label=..., area_id="")])],
+        [_floor(rooms=[_room(id="")])],
+        [_floor(rooms=[_room(width=0.49)])],
+        [_floor(rooms=[_room(height=50.1)])],
+        [_floor(rooms=[_room(x=-200.1)])],
+        [_floor(rooms=[_room(y=200.1)])],
+        [_floor(rooms=[_room(width=True)])],
+        [_floor(rooms=[_room(x="1")])],
+        [_floor(rooms=[_room(y=None)])],
+        [_floor(rooms=[_room(height=...)])],
+        [_floor(rooms=[_room(id=str(i)) for i in range(201)])],
+        [_floor(markers=[_marker(), _marker(x=1)])],
+        [_floor(markers=[_marker(entity_id="bad")])],
+        [_floor(markers=[_marker(x=200.1)])],
+        [_floor(markers=[_marker(y=False)])],
+        [_floor(markers=[{"entity_id": "light.a", "x": 0}])],
+        [_floor(markers=[_marker(entity_id=f"light.l{i}") for i in range(501)])],
+    ],
+)
+async def test_settings_reject_invalid_floorplans(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    floors: Any,
+) -> None:
+    """An invalid floorplan leaves the saved configuration unchanged."""
+    await _setup_dashboard(hass)
+    result = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": [],
+            "rooms": None,
+            "floorplan": {"floors": floors},
+        },
+    )
+    assert result["success"] is False
+    assert result["error"]["code"] == "invalid_format"
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert read_back["result"]["home_cards"] is None
+    assert read_back["result"]["floorplan"] is None
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 10**400])
+def test_floorplan_rejects_non_finite_numbers(value: float) -> None:
+    """The WebSocket JSON parser drops these, so the schema is checked directly."""
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(markers=[_marker(x=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(rooms=[_room(width=value)])]})
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_settings_reject_unknown_floorplan_areas(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A floorplan room can only point at an area Home Assistant knows."""
+    kitchen = ar.async_get(hass).async_create("Kitchen")
+    await _setup_dashboard(hass)
+    rooms = [
+        _room(id="a", area_id=kitchen.id),
+        _room(id="b", area_id="attic"),
+        _room(id="c", area_id="attic", label=...),
+        _room(id="d", area_id="cellar"),
+    ]
+    result = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": [{"area_id": kitchen.id}],
+            "floorplan": {"floors": [_floor(rooms=rooms)]},
+        },
+    )
+    assert result["error"] == {
+        "code": "invalid_format",
+        "message": "Unknown areas: attic, cellar",
+    }
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert read_back["result"]["rooms"] is None
+    assert read_back["result"]["floorplan"] is None
 
 
 @pytest.mark.parametrize(
@@ -405,6 +638,7 @@ async def test_settings_reject_invalid_updates(
         "rooms": None,
         "security": None,
         "vacuum": None,
+        "floorplan": None,
     }
 
 
@@ -453,6 +687,7 @@ async def test_settings_reject_unknown_areas_and_non_admins(
         "rooms": None,
         "security": None,
         "vacuum": None,
+        "floorplan": None,
     }
 
 
@@ -502,6 +737,7 @@ async def test_any_user_dismisses_a_finished_cycle_for_every_device(
         "rooms": None,
         "security": None,
         "vacuum": None,
+        "floorplan": None,
         "cycle_dismissals": expected["dismissed"],
     }
 

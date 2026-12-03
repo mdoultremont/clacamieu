@@ -169,6 +169,12 @@ built from realistic Home Assistant data:
   responds, because online devices often keep feature-gated entities
   unavailable. Système and the room cards share that rule and the battery
   readings through it.
+- `floorplan-view.ts` derives the Floor plan screen from the optional
+  `floorplan` entry in `clacamieu.dashboard` (floors with metric room rectangles
+  and entity markers). View mode reuses `useMapZoom` from `vacuum.tsx` and
+  switches between Lights, Climate, and Security layers; `floorplan-editor.tsx`
+  lets admins snap-position and resize rooms in meters and drag entity markers
+  onto the plan, saving through `clacamieu/dashboard/config/update`.
 
 The development harness allows these read-only commands in addition to the
 registries, panels, user, and configuration: `clacamieu/dashboard/config`,
