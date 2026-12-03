@@ -350,6 +350,61 @@ async def test_floorplan_survives_a_dashboard_reload(
 
 
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_sized_and_rotated_items_survive_a_dashboard_reload(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+) -> None:
+    """An item keeps its kind, size and rotation, also after a reload."""
+    entry = await _setup_dashboard(hass)
+    items = [
+        {
+            "id": f"l_sofa_{rotation}",
+            "kind": "l_sofa",
+            "x": 1.0,
+            "y": 2.0,
+            "width": 2.6,
+            "depth": 1.8,
+            "rotation": rotation,
+        }
+        for rotation in (0, 90, 180, 270)
+    ]
+    items.append(
+        {"id": "rug", "kind": "rug", "x": 0.0, "y": 0.0, "width": 0.2, "depth": 20.0}
+    )
+    items.append({"id": "bed", "kind": "bed", "x": 0.0, "y": 0.0, "rotation": 180})
+    sent = [dict(item) for item in items]
+    sent[0].update(width=3, depth=2)
+    items[0].update(width=3.0, depth=2.0)
+
+    updated = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": None,
+            "floorplan": {"floors": [_floor(items=sent)]},
+        },
+    )
+    saved = updated["result"]["floorplan"]["floors"][0]["items"]
+    assert saved == items
+    assert isinstance(saved[0]["width"], float)
+    assert isinstance(saved[0]["depth"], float)
+    assert [type(item["rotation"]) for item in saved[:4]] == [int] * 4
+    assert "rotation" not in saved[4]
+    assert "width" not in saved[5]
+    await hass.async_block_till_done()
+    stored = hass_storage["clacamieu.dashboard"]["data"]["floorplan"]
+    assert stored["floors"][0]["items"] == items
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert reloaded["result"]["floorplan"]["floors"][0]["items"] == items
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
 async def test_settings_stored_before_the_floorplan_load_without_one(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -445,7 +500,20 @@ def _item(**changes: Any) -> dict[str, Any]:
         [_floor(items=[_item(y=...)])],
         [_floor(items=[_item(flip="yes")])],
         [_floor(items=[_item(flip=1)])],
-        [_floor(items=[_item(rotation=90)])],
+        [_floor(items=[_item(rotation=45)])],
+        [_floor(items=[_item(rotation=360)])],
+        [_floor(items=[_item(rotation=-90)])],
+        [_floor(items=[_item(rotation=True)])],
+        [_floor(items=[_item(rotation=90.0)])],
+        [_floor(items=[_item(rotation="90")])],
+        [_floor(items=[_item(rotation=None)])],
+        [_floor(items=[_item(width=0.19)])],
+        [_floor(items=[_item(width=20.1)])],
+        [_floor(items=[_item(width="1")])],
+        [_floor(items=[_item(width=True)])],
+        [_floor(items=[_item(depth=0.19)])],
+        [_floor(items=[_item(depth=20.1)])],
+        [_floor(items=[_item(depth=None)])],
         [_floor(items=[_item(id=str(i)) for i in range(501)])],
     ],
 )
@@ -482,6 +550,10 @@ def test_floorplan_rejects_non_finite_numbers(value: float) -> None:
         FLOORPLAN_SCHEMA({"floors": [_floor(rooms=[_room(width=value)])]})
     with pytest.raises(vol.Invalid):
         FLOORPLAN_SCHEMA({"floors": [_floor(items=[_item(y=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(items=[_item(width=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(items=[_item(depth=value)])]})
 
 
 def test_floorplan_accepts_the_most_items_a_floor_can_hold() -> None:

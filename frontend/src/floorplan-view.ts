@@ -11,6 +11,7 @@ import type {
   FloorplanConfig,
   FloorplanFloor,
   FloorplanItem,
+  FloorplanItemKind,
   FloorplanRoom,
   HassEntity,
   HassLike,
@@ -32,6 +33,79 @@ export function clampDimension(value: number): number {
 
 export function clampCoordinate(value: number): number {
   return Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
+}
+
+export const minItemSide = 0.2;
+export const maxItemSide = 20;
+
+export function clampItemSide(value: number): number {
+  return Math.min(maxItemSide, Math.max(minItemSide, value));
+}
+
+export interface ItemSize {
+  width: number;
+  depth: number;
+}
+
+const itemSizes: Record<FloorplanItemKind, ItemSize> = {
+  sofa: { width: 2.1, depth: 0.9 },
+  l_sofa: { width: 2.6, depth: 1.75 },
+  coffee_table: { width: 1.1, depth: 0.6 },
+  dining_table: { width: 1.8, depth: 0.9 },
+  bed: { width: 1.6, depth: 2.0 },
+  desk: { width: 1.4, depth: 0.7 },
+  kitchen_island: { width: 2.0, depth: 0.9 },
+  monstera: { width: 0.55, depth: 0.55 },
+  pilea: { width: 0.4, depth: 0.4 },
+  rug: { width: 2.4, depth: 1.6 },
+};
+
+/** The size in meters a kind of furniture has until the admin resizes it. */
+export function itemDefaultSize(kind: FloorplanItemKind): ItemSize {
+  return itemSizes[kind];
+}
+
+/** A piece's own size, before its rotation. */
+export function itemSize(item: FloorplanItem): ItemSize {
+  const size = itemSizes[item.kind];
+  return {
+    width: item.width ?? size.width,
+    depth: item.depth ?? size.depth,
+  };
+}
+
+/**
+ * The floor a piece covers, along the plan's axes: a quarter turn swaps its
+ * width and depth. The editor and the drawing both size it from here.
+ */
+export function itemFootprint(item: FloorplanItem): ItemSize {
+  const { width, depth } = itemSize(item);
+  return item.rotation === 90 || item.rotation === 270
+    ? { width: depth, depth: width }
+    : { width, depth };
+}
+
+/**
+ * Where a point of a piece stands on the floor. `lx` runs along the piece
+ * from its center and `ly` toward its front; the piece turns clockwise on the
+ * plan, and a flipped one is mirrored along its length first.
+ */
+export function itemPoint(
+  item: FloorplanItem,
+  lx: number,
+  ly: number,
+): [x: number, y: number] {
+  const fx = item.flip ? -lx : lx;
+  switch (item.rotation) {
+    case 90:
+      return [item.x - ly, item.y + fx];
+    case 180:
+      return [item.x - fx, item.y - ly];
+    case 270:
+      return [item.x + ly, item.y - fx];
+    default:
+      return [item.x + fx, item.y + ly];
+  }
 }
 
 export interface FloorBounds {
@@ -298,10 +372,13 @@ export function normalizeFloorplan(
         y: clampCoordinate(marker.y),
       })),
       ...(items?.length && {
-        items: items.map((item) => ({
+        items: items.map(({ width, depth, rotation, ...item }) => ({
           ...item,
           x: clampCoordinate(item.x),
           y: clampCoordinate(item.y),
+          ...(width !== undefined && { width: clampItemSide(width) }),
+          ...(depth !== undefined && { depth: clampItemSide(depth) }),
+          ...(rotation && { rotation }),
         })),
       }),
     })),

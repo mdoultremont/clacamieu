@@ -11,6 +11,10 @@ import {
   freeId,
   isoFrame,
   isoPoint,
+  itemDefaultSize,
+  itemFootprint,
+  itemPoint,
+  itemSize,
   kelvinToRgb,
   markerKind,
   nextRoomPosition,
@@ -387,6 +391,75 @@ describe("furniture", () => {
       ])?.items,
     ).toEqual([{ id: "ok", kind: "pilea", x: 1, y: 1 }]);
   });
+  it("keeps a corner sofa with its size and rotation", () => {
+    const items = [
+      { id: "a", kind: "l_sofa", x: 1, y: 1, width: 3, depth: 1.8, rotation: 270, flip: true },
+      { id: "b", kind: "bed", x: 1, y: 1, width: 0.9 },
+      { id: "c", kind: "desk", x: 1, y: 1, rotation: 90 },
+    ];
+    expect(parse(items)?.items).toEqual(items);
+  });
+  it("clamps a size to 0.2..20 m and leaves a rotation of 0 out", () => {
+    expect(
+      parse([
+        { id: "a", kind: "sofa", x: 1, y: 1, width: 0.05, depth: 45, rotation: 0 },
+        { id: "b", kind: "rug", x: 1, y: 1, width: -3, depth: 20 },
+      ])?.items,
+    ).toEqual([
+      { id: "a", kind: "sofa", x: 1, y: 1, width: 0.2, depth: 20 },
+      { id: "b", kind: "rug", x: 1, y: 1, width: 0.2, depth: 20 },
+    ]);
+  });
+  it("drops items whose size is not a finite number or whose rotation is not a quarter turn", () => {
+    const sofa = { kind: "sofa", x: 1, y: 1 };
+    expect(
+      parse([
+        { ...sofa, id: "ok", rotation: 180 },
+        { ...sofa, id: "bool-width", width: true },
+        { ...sofa, id: "bool-depth", depth: false },
+        { ...sofa, id: "text", width: "2" },
+        { ...sofa, id: "nan", depth: Number.NaN },
+        { ...sofa, id: "inf", width: Number.POSITIVE_INFINITY },
+        { ...sofa, id: "null", depth: null },
+        { ...sofa, id: "45", rotation: 45 },
+        { ...sofa, id: "360", rotation: 360 },
+        { ...sofa, id: "-90", rotation: -90 },
+        { ...sofa, id: "90.5", rotation: 90.5 },
+        { ...sofa, id: "text-rotation", rotation: "90" },
+        { ...sofa, id: "bool-rotation", rotation: true },
+      ])?.items,
+    ).toEqual([{ ...sofa, id: "ok", rotation: 180 }]);
+  });
+  it("gives every kind a default size", () => {
+    expect(itemDefaultSize("sofa")).toEqual({ width: 2.1, depth: 0.9 });
+    expect(itemDefaultSize("l_sofa")).toEqual({ width: 2.6, depth: 1.75 });
+    expect(itemDefaultSize("bed")).toEqual({ width: 1.6, depth: 2 });
+    expect(itemDefaultSize("pilea")).toEqual({ width: 0.4, depth: 0.4 });
+    expect(itemSize({ id: "i", kind: "bed", x: 0, y: 0, width: 0.9 })).toEqual({
+      width: 0.9,
+      depth: 2,
+    });
+  });
+  it("swaps a footprint's width and depth on a quarter turn", () => {
+    const sofa = { id: "i", kind: "sofa" as const, x: 0, y: 0 };
+    expect(itemFootprint(sofa)).toEqual({ width: 2.1, depth: 0.9 });
+    expect(itemFootprint({ ...sofa, rotation: 90 })).toEqual({ width: 0.9, depth: 2.1 });
+    expect(itemFootprint({ ...sofa, rotation: 180 })).toEqual({ width: 2.1, depth: 0.9 });
+    expect(
+      itemFootprint({ ...sofa, rotation: 270, width: 3, depth: 1 }),
+    ).toEqual({ width: 1, depth: 3 });
+  });
+  it("turns a piece clockwise around its center and mirrors a flipped one first", () => {
+    const item = { id: "i", kind: "sofa" as const, x: 5, y: 3 };
+    // A point to the piece's right and toward its front.
+    const at = (extra: object) => itemPoint({ ...item, ...extra }, 1, 0.25);
+    expect(at({})).toEqual([6, 3.25]);
+    expect(at({ rotation: 90 })).toEqual([4.75, 4]);
+    expect(at({ rotation: 180 })).toEqual([4, 2.75]);
+    expect(at({ rotation: 270 })).toEqual([5.25, 2]);
+    expect(at({ flip: true })).toEqual([4, 3.25]);
+    expect(at({ flip: true, rotation: 90 })).toEqual([4.75, 2]);
+  });
   it("reads a plan without furniture, or with a broken list, as having none", () => {
     expect(parse(undefined)).toEqual({ id: "a", name: "A", rooms: [], markers: [] });
     expect(parse("sofa")).toEqual({ id: "a", name: "A", rooms: [], markers: [] });
@@ -408,10 +481,14 @@ describe("furniture", () => {
       draft([
         { id: "item-1", kind: "desk", x: 250, y: -250, flip: true },
         { id: "item-2", kind: "bed", x: 1.5, y: 2 },
+        { id: "item-3", kind: "l_sofa", x: 1, y: 1, width: 0.01, depth: 99, rotation: 90 },
+        { id: "item-4", kind: "rug", x: 1, y: 1, width: 3, rotation: 0 },
       ]).items,
     ).toEqual([
       { id: "item-1", kind: "desk", x: 200, y: -200, flip: true },
       { id: "item-2", kind: "bed", x: 1.5, y: 2 },
+      { id: "item-3", kind: "l_sofa", x: 1, y: 1, width: 0.2, depth: 20, rotation: 90 },
+      { id: "item-4", kind: "rug", x: 1, y: 1, width: 3 },
     ]);
     expect(draft([])).toEqual(floor());
   });

@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Floorplan } from "./components/floorplan";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
+import {
+  floorplanItemKinds,
+  floorplanRotations,
+  type FloorplanItem,
+} from "./types";
 import type {
   DashboardConfig,
   FloorplanConfig,
@@ -354,9 +359,11 @@ describe("the plan", () => {
     ];
     await mount({ config });
     const item = (id: string) => container.querySelector(`[data-item="${id}"]`)!;
-    expect(item("item-1").tagName).toBe("image");
-    expect(item("item-1").getAttribute("href")).toContain("sofa.webp");
-    expect(item("item-1").getAttribute("transform")).toBeNull();
+    expect(item("item-1").tagName).toBe("g");
+    expect(item("item-1").querySelector("image")).toBeNull();
+    expect(item("item-2").tagName).toBe("image");
+    expect(item("item-2").getAttribute("href")).toContain("monstera.webp");
+    expect(item("item-5").getAttribute("transform")).toBeNull();
     // (1, 0.5) projects to x = 16.8, so the mirror turns around it.
     expect(item("item-2").getAttribute("transform")).toBe(
       "matrix(-1 0 0 1 33.6 0)",
@@ -373,6 +380,158 @@ describe("the plan", () => {
       "room-2",
     );
     expect(item("item-5").closest("[data-room]")).toBeNull();
+  });
+  const drawn = async (items: FloorplanItem[]) => {
+    const config = withPlan();
+    config.floorplan!.floors[0].items = items;
+    await mount({ config });
+    return (id: string) => container.querySelector(`[data-item="${id}"]`)!;
+  };
+  const partNames = (element: Element) =>
+    [...element.querySelectorAll("[data-part]")].map((part) =>
+      part.getAttribute("data-part"),
+    );
+  const count = (element: Element, part: string) =>
+    element.querySelectorAll(`[data-part="${part}"]`).length;
+  it("draws every kind of furniture in all four rotations", async () => {
+    const items = floorplanItemKinds.flatMap((kind) =>
+      floorplanRotations.map(
+        (rotation): FloorplanItem => ({
+          id: `${kind}-${rotation}`,
+          kind,
+          x: 2,
+          y: 1.5,
+          rotation,
+        }),
+      ),
+    );
+    const item = await drawn(items);
+    for (const { id, kind } of items) {
+      const element = item(id);
+      expect(element, id).not.toBeNull();
+      if (element.tagName === "image") continue;
+      const shapes = [...element.querySelectorAll("polygon, polyline")];
+      expect(shapes.length, id).toBeGreaterThan(2);
+      for (const shape of shapes)
+        expect(shape.getAttribute("points"), id).toMatch(
+          /^(-?\d+(\.\d)?,-?\d+(\.\d)?)( -?\d+(\.\d)?,-?\d+(\.\d)?)+$/,
+        );
+      expect(
+        element.querySelector("[stroke='#000'], [stroke='black'], [stroke='#000000']"),
+        id,
+      ).toBeNull();
+      // Every solid piece rests on a contact shadow.
+      if (kind !== "rug")
+        expect(element.querySelector('[data-part="shadow"] polygon'), id).not.toBeNull();
+    }
+    // No sprite is left for the pieces that are now drawn.
+    expect(
+      [...container.querySelectorAll("image[data-item]")].map((image) =>
+        image.getAttribute("data-kind"),
+      ),
+    ).toEqual(expect.arrayContaining(["monstera", "pilea"]));
+    expect(container.querySelector('image[data-kind="sofa"]')).toBeNull();
+    expect(container.querySelector('image[data-kind="coffee_table"]')).toBeNull();
+  });
+  it("paints a piece's parts back to front whichever way it faces", async () => {
+    const sofa = { kind: "sofa" as const, x: 2, y: 1.5 };
+    const item = await drawn([
+      { ...sofa, id: "front" },
+      { ...sofa, id: "back", rotation: 180 },
+      { id: "table", kind: "dining_table", x: 2, y: 1.5, rotation: 90 },
+    ]);
+    const first = (id: string, part: string) => partNames(item(id)).indexOf(part);
+    const last = (id: string, part: string) => partNames(item(id)).lastIndexOf(part);
+    // Facing the viewer, the backrest stands behind the seats.
+    expect(last("front", "back-frame")).toBeLessThan(first("front", "seat-cushion"));
+    // A back cushion rests on its seat cushion.
+    expect(first("front", "seat-cushion")).toBeLessThan(first("front", "back-cushion"));
+    // Turned around, the seats are behind it.
+    expect(last("back", "seat-cushion")).toBeLessThan(first("back", "back-frame"));
+    expect(last("back", "pillow")).toBeLessThan(first("back", "back-frame"));
+    // A top covers its legs, and the chairs on the near side cover the top.
+    const table = partNames(item("table"));
+    expect(table.lastIndexOf("leg")).toBeLessThan(table.indexOf("tabletop"));
+    expect(table.indexOf("chair-back")).toBeLessThan(table.indexOf("tabletop"));
+    expect(table.lastIndexOf("chair-back")).toBeGreaterThan(table.indexOf("tabletop"));
+  });
+  it("fits cushions, chairs, and pillows to a piece's size", async () => {
+    const at = { x: 2, y: 1.5 };
+    const item = await drawn([
+      { ...at, id: "sofa-2", kind: "sofa", width: 1.6 },
+      { ...at, id: "sofa-3", kind: "sofa" },
+      { ...at, id: "sofa-4", kind: "sofa", width: 3 },
+      { ...at, id: "table-2", kind: "dining_table", width: 1 },
+      { ...at, id: "table-4", kind: "dining_table" },
+      { ...at, id: "table-6", kind: "dining_table", width: 2.4 },
+      { ...at, id: "table-8", kind: "dining_table", width: 3.2 },
+      { ...at, id: "table-tall", kind: "dining_table", width: 0.9, depth: 2.4 },
+      { ...at, id: "bed-1", kind: "bed", width: 0.9 },
+      { ...at, id: "bed-2", kind: "bed" },
+      { ...at, id: "desk", kind: "desk" },
+      { ...at, id: "island", kind: "kitchen_island" },
+    ]);
+    expect(
+      ["sofa-2", "sofa-3", "sofa-4"].map((id) => count(item(id), "seat-cushion")),
+    ).toEqual([2, 3, 4]);
+    expect(count(item("sofa-3"), "pillow")).toBe(2);
+    expect(count(item("sofa-3"), "armrest")).toBe(2);
+    expect(
+      ["table-2", "table-4", "table-6", "table-8", "table-tall"].map((id) =>
+        count(item(id), "chair-back"),
+      ),
+    ).toEqual([2, 4, 6, 8, 6]);
+    expect(count(item("bed-1"), "bed-pillow")).toBe(1);
+    expect(count(item("bed-2"), "bed-pillow")).toBe(2);
+    expect(count(item("bed-2"), "headboard")).toBe(1);
+    expect(count(item("desk"), "chair-back")).toBe(1);
+    expect(count(item("desk"), "laptop")).toBe(1);
+    expect(partNames(item("island"))).toEqual(
+      expect.arrayContaining(["cabinet", "countertop", "sink", "hob"]),
+    );
+  });
+  it("puts a corner sofa's chaise on the other side when flipped", async () => {
+    const sofa = { kind: "l_sofa" as const, x: 2, y: 1.5 };
+    const item = await drawn([
+      { ...sofa, id: "right" },
+      { ...sofa, id: "left", flip: true },
+    ]);
+    const middle = (id: string) => {
+      const xs = item(id)
+        .querySelector('[data-part="chaise"] polygon')!
+        .getAttribute("points")!
+        .split(" ")
+        .map((point) => Number(point.split(",")[0]));
+      return xs.reduce((sum, x) => sum + x, 0) / xs.length;
+    };
+    // (2, 1.5) projects to x = 16.8; the chaise sits right of it, then left.
+    expect(middle("right")).toBeGreaterThan(16.8);
+    expect(middle("left")).toBeLessThan(16.8);
+    expect(count(item("right"), "seat-cushion")).toBe(2);
+    expect(count(item("right"), "pillow")).toBe(2);
+  });
+  it("scales a rug and a plant to their size", async () => {
+    const item = await drawn([
+      { id: "rug", kind: "rug", x: 2, y: 1.5, width: 2, depth: 1, rotation: 90 },
+      { id: "small", kind: "pilea", x: 1, y: 1 },
+      { id: "large", kind: "pilea", x: 1, y: 1, width: 0.8, depth: 0.8 },
+    ]);
+    // Turned a quarter, the rug covers x 1.5..2.5 and y 0.5..2.5 on the plan.
+    expect(item("rug").querySelector("polygon")!.getAttribute("points")).toBe(
+      "67,56.1 0,93.7 -33.5,74.9 33.5,37.3",
+    );
+    expect(item("rug").querySelector('[data-part="stitch"]')).not.toBeNull();
+    expect(item("small").getAttribute("width")).toBe("34");
+    expect(item("large").getAttribute("width")).toBe("68");
+  });
+  it("boards the warm floors and softens the room labels", async () => {
+    await mount();
+    expect(container.querySelector("pattern rect")).not.toBeNull();
+    expect(container.querySelector('[data-planks="room-1"]')).not.toBeNull();
+    expect(container.querySelector('[data-planks="room-2"]')).toBeNull();
+    expect(
+      container.querySelector('[data-room-pill="room-1"]')!.className,
+    ).toContain("border");
   });
   it("selects a tapped room and toggles its lights", async () => {
     const { onAction } = await mount();
@@ -735,6 +894,104 @@ describe("the editor", () => {
       { id: "item-1", kind: "sofa", x: 2, y: 1.5, flip: true },
     ]);
   });
+  it("draws each item as its footprint in meters, turned with it", async () => {
+    const config = furnished();
+    config.floorplan!.floors[0].items!.push({
+      id: "item-3",
+      kind: "l_sofa",
+      x: 2,
+      y: 1.5,
+      width: 3,
+      depth: 2,
+      rotation: 90,
+    });
+    await edit({ config });
+    // The frame shows 11 by 7 m.
+    const size = (id: string) =>
+      (["width", "height"] as const).map((side) =>
+        Number.parseFloat(itemButton(id).style[side]),
+      );
+    expect(size("item-1")[0]).toBeCloseTo((2.1 / 11) * 100);
+    expect(size("item-1")[1]).toBeCloseTo((0.9 / 7) * 100);
+    expect(size("item-2")[0]).toBeCloseTo((1.6 / 11) * 100);
+    expect(size("item-2")[1]).toBeCloseTo((2 / 7) * 100);
+    expect(size("item-3")[0]).toBeCloseTo((2 / 11) * 100);
+    expect(size("item-3")[1]).toBeCloseTo((3 / 7) * 100);
+    expect(itemButton("item-3").textContent).toBe("Corner sofa");
+    expect(itemButton("item-3").querySelector("svg")).not.toBeNull();
+  });
+  it("rotates the selected item a quarter turn at a time", async () => {
+    const { onSave } = await edit({ config: furnished() });
+    await click(itemButton("item-1"));
+    const angle = () => container.querySelector("[data-rotation]")!.textContent;
+    const height = () => Number.parseFloat(itemButton("item-1").style.height);
+    expect(angle()).toBe("0°");
+    expect(container.textContent).toContain("2.1 × 0.9 m");
+    await click(button("Rotate 90°"));
+    expect(angle()).toBe("90°");
+    expect(container.textContent).toContain("0.9 × 2.1 m");
+    expect(height()).toBeCloseTo((2.1 / 7) * 100);
+    await click(button("Rotate 90°"));
+    await click(button("Rotate 90°"));
+    expect(angle()).toBe("270°");
+    await click(button("Save"));
+    expect(savedFloor(onSave).items![0]).toEqual({
+      id: "item-1",
+      kind: "sofa",
+      x: 2,
+      y: 1.5,
+      rotation: 270,
+    });
+  });
+  it("returns to 0° after four turns and saves no rotation", async () => {
+    const { onSave } = await edit({ config: furnished() });
+    await click(itemButton("item-2"));
+    for (let turn = 0; turn < 4; turn += 1) await click(button("Rotate 90°"));
+    expect(container.querySelector("[data-rotation]")!.textContent).toBe("0°");
+    await click(button("Save"));
+    expect(savedFloor(onSave).items![1]).toEqual({
+      id: "item-2",
+      kind: "bed",
+      x: 5.5,
+      y: 1.5,
+      flip: true,
+    });
+  });
+  it("resizes the selected item within 0.2 to 20 m", async () => {
+    const { onSave } = await edit({ config: furnished() });
+    await click(itemButton("item-1"));
+    const width = field("Width (m)");
+    expect(width.value).toBe("2.1");
+    expect(field("Depth (m)").value).toBe("0.9");
+    expect([width.min, width.max, width.step]).toEqual(["0.2", "20", "0.1"]);
+    await type(width, "3");
+    expect(Number.parseFloat(itemButton("item-1").style.width)).toBeCloseTo(
+      (3 / 11) * 100,
+    );
+    await type(field("Depth (m)"), "45");
+    await click(itemButton("item-2"));
+    await type(field("Width (m)"), "0.05");
+    await click(button("Save"));
+    expect(savedFloor(onSave).items).toEqual([
+      { id: "item-1", kind: "sofa", x: 2, y: 1.5, width: 3, depth: 20 },
+      { id: "item-2", kind: "bed", x: 5.5, y: 1.5, flip: true, width: 0.2 },
+    ]);
+  });
+  it("sizes a plant with one field and offers it no rotation", async () => {
+    const config = furnished();
+    config.floorplan!.floors[0].items = [
+      { id: "item-1", kind: "monstera", x: 2, y: 1.5 },
+    ];
+    const { onSave } = await edit({ config });
+    await click(itemButton("item-1"));
+    expect(button("Rotate 90°")).toBeUndefined();
+    expect(field("Size (m)").value).toBe("0.55");
+    await type(field("Size (m)"), "0.8");
+    await click(button("Save"));
+    expect(savedFloor(onSave).items).toEqual([
+      { id: "item-1", kind: "monstera", x: 2, y: 1.5, width: 0.8, depth: 0.8 },
+    ]);
+  });
   it("adds furniture in the middle of the selected room, or of the floor", async () => {
     const { onSave } = await edit();
     const add = () =>
@@ -749,6 +1006,7 @@ describe("the editor", () => {
       [...kinds().querySelectorAll("option")].map((option) => option.textContent),
     ).toEqual([
       "Sofa",
+      "Corner sofa",
       "Coffee table",
       "Dining table",
       "Bed",
@@ -787,6 +1045,8 @@ describe("the editor", () => {
     expect(itemButton("item-1").getAttribute("aria-label")).toBe("Canapé");
     expect(container.textContent).toContain("Objet sélectionné");
     expect(button("Inverser")).toBeDefined();
+    expect(button("Pivoter de 90°")).toBeDefined();
+    expect(container.textContent).toContain("Canapé d'angle");
     expect(container.textContent).toContain("Ajouter un meuble ou un objet");
     expect(container.textContent).toContain("Îlot de cuisine");
   });

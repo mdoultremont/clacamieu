@@ -129,6 +129,7 @@ export interface FloorplanMarker {
 
 export const floorplanItemKinds = [
   "sofa",
+  "l_sofa",
   "coffee_table",
   "dining_table",
   "bed",
@@ -140,13 +141,22 @@ export const floorplanItemKinds = [
 ] as const;
 export type FloorplanItemKind = (typeof floorplanItemKinds)[number];
 
+export const floorplanRotations = [0, 90, 180, 270] as const;
+export type FloorplanRotation = (typeof floorplanRotations)[number];
+
 /** A piece of furniture or decor, centered on a point in meters. */
 export interface FloorplanItem {
   id: string;
   kind: FloorplanItemKind;
   x: number;
   y: number;
-  /** Mirrored left to right on the plan. */
+  /** Meters along the piece's own length; its kind's default when absent. */
+  width?: number;
+  /** Meters from the piece's back to its front. */
+  depth?: number;
+  /** Degrees clockwise on the plan; the front faces down the plan at 0. */
+  rotation?: FloorplanRotation;
+  /** Mirrored along its own length, so a corner sofa's chaise changes side. */
   flip?: boolean;
 }
 

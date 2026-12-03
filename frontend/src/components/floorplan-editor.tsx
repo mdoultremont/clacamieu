@@ -1,4 +1,5 @@
 import {
+  Armchair,
   BedDouble,
   Coffee,
   CookingPot,
@@ -8,6 +9,7 @@ import {
   LoaderCircle,
   Plus,
   RectangleHorizontal,
+  RotateCw,
   Sofa,
   Sprout,
   Trash2,
@@ -26,12 +28,17 @@ import {
   buildFloorplanView,
   clampCoordinate,
   clampDimension,
+  clampItemSide,
   floorBounds,
   formatMeters,
   frameRect,
   frameSize,
   freeId,
+  itemFootprint,
+  itemSize,
   markerKinds,
+  maxItemSide,
+  minItemSide,
   nextRoomPosition,
   normalizeFloorplan,
   placeableEntities,
@@ -49,6 +56,7 @@ import {
   type FloorplanItem,
   type FloorplanItemKind,
   type FloorplanRoom,
+  type FloorplanRotation,
   type HassLike,
 } from "../types";
 import { markerIcons } from "./floorplan-icons";
@@ -66,6 +74,7 @@ const maxItems = 500;
 
 const itemIcons: Record<FloorplanItemKind, LucideIcon> = {
   sofa: Sofa,
+  l_sofa: Armchair,
   coffee_table: Coffee,
   dining_table: Utensils,
   bed: BedDouble,
@@ -326,54 +335,22 @@ export function FloorplanEditor({
               </Panel>
             )}
             {item && (
-              <Panel title={t.floorplanSelectedItem}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium">
-                      {t.floorplanItemKinds[item.kind]}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {t.floorplanMarkerPosition(
-                        formatMeters(item.x, hass.language),
-                        formatMeters(item.y, hass.language),
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      aria-pressed={!!item.flip}
-                      onClick={() =>
-                        editItems((items) =>
-                          items.map(({ flip, ...entry }) =>
-                            entry.id !== item.id
-                              ? { ...entry, ...(flip && { flip }) }
-                              : flip
-                                ? entry
-                                : { ...entry, flip: true },
-                          ),
-                        )
-                      }
-                    >
-                      <FlipHorizontal2 />
-                      {t.floorplanFlip}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      className="text-destructive"
-                      onClick={() => {
-                        editItems((items) =>
-                          items.filter((entry) => entry.id !== item.id),
-                        );
-                        setSelection(null);
-                      }}
-                    >
-                      <Trash2 />
-                      {t.floorplanRemoveItem}
-                    </Button>
-                  </div>
-                </div>
-              </Panel>
+              <SelectedItem
+                key={item.id}
+                item={item}
+                language={hass.language}
+                onEdit={(next) =>
+                  editItems((items) =>
+                    items.map((entry) => (entry.id === item.id ? next : entry)),
+                  )
+                }
+                onDelete={() => {
+                  editItems((items) =>
+                    items.filter((entry) => entry.id !== item.id),
+                  );
+                  setSelection(null);
+                }}
+              />
             )}
             <AddRoom
               key={`room:${floor.id}`}
@@ -415,6 +392,15 @@ export function FloorplanEditor({
     </>
   );
 }
+
+/** Rugs first and large pieces before small ones, so each stays within reach. */
+const stacked = (items: readonly FloorplanItem[]) => {
+  const area = (item: FloorplanItem) => {
+    const { width, depth } = itemFootprint(item);
+    return item.kind === "rug" ? Infinity : width * depth;
+  };
+  return [...items].sort((a, b) => area(b) - area(a));
+};
 
 const gridPath = (bounds: FloorBounds, step: number) => {
   const lines: string[] = [];
@@ -666,6 +652,51 @@ function EditorCanvas({
                 </button>
               );
             })}
+            {stacked(floor.items ?? []).map((item) => {
+              const Icon = itemIcons[item.kind];
+              const name = t.floorplanItemKinds[item.kind];
+              const footprint = itemFootprint(item);
+              const selected =
+                selection?.type === "item" && selection.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-item={item.id}
+                  aria-label={name}
+                  aria-pressed={selected}
+                  title={name}
+                  // Dashed, so furniture reads apart from the rooms it stands in.
+                  className={cn(
+                    "absolute flex min-h-6 min-w-6 -translate-1/2 cursor-move flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border border-dashed border-foreground/40 bg-card/70 text-muted-foreground shadow-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    selected &&
+                      "border-solid border-primary bg-primary/90 text-primary-foreground",
+                  )}
+                  style={{
+                    left: `${((item.x - bounds.minX) / bounds.width) * 100}%`,
+                    top: `${((item.y - bounds.minY) / bounds.height) * 100}%`,
+                    width: `${(footprint.width / bounds.width) * 100}%`,
+                    height: `${(footprint.depth / bounds.height) * 100}%`,
+                    touchAction: "none",
+                  }}
+                  onClick={() => onSelect({ type: "item", id: item.id })}
+                  {...dragHandlers(() => {
+                    onSelect({ type: "item", id: item.id });
+                    return moveItem(item)();
+                  })}
+                >
+                  <Icon
+                    className="size-3.5 shrink-0"
+                    style={{
+                      transform: `rotate(${item.rotation ?? 0}deg)${item.flip ? " scaleX(-1)" : ""}`,
+                    }}
+                  />
+                  <span className="max-w-full truncate px-0.5 text-[0.625rem] leading-3 font-medium">
+                    {name}
+                  </span>
+                </button>
+              );
+            })}
             {selectedRoom && (
               <button
                 type="button"
@@ -684,43 +715,6 @@ function EditorCanvas({
                 <span className="size-3.5 rounded-sm border-2 border-foreground bg-card shadow-sm" />
               </button>
             )}
-            {floor.items?.map((item) => {
-              const Icon = itemIcons[item.kind];
-              const name = t.floorplanItemKinds[item.kind];
-              const selected =
-                selection?.type === "item" && selection.id === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-item={item.id}
-                  aria-label={name}
-                  aria-pressed={selected}
-                  title={name}
-                  // Square, so furniture reads apart from the round entities.
-                  className={cn(
-                    "absolute grid size-8 -translate-1/2 cursor-move place-items-center rounded-md border border-dashed bg-card text-muted-foreground shadow-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                    selected &&
-                      "border-solid border-primary bg-primary text-primary-foreground",
-                  )}
-                  style={{
-                    left: `${((item.x - bounds.minX) / bounds.width) * 100}%`,
-                    top: `${((item.y - bounds.minY) / bounds.height) * 100}%`,
-                    touchAction: "none",
-                  }}
-                  onClick={() => onSelect({ type: "item", id: item.id })}
-                  {...dragHandlers(() => {
-                    onSelect({ type: "item", id: item.id });
-                    return moveItem(item)();
-                  })}
-                >
-                  <Icon
-                    className="size-4"
-                    style={item.flip ? { transform: "scaleX(-1)" } : undefined}
-                  />
-                </button>
-              );
-            })}
             {floor.markers.map((marker, index) => {
               const { name, kind } = view.markers[index];
               const Icon = markerIcons[kind];
@@ -802,10 +796,16 @@ const selectClass =
 function NumberField({
   label,
   value,
+  step = 0.25,
+  min,
+  max,
   onChange,
 }: {
   label: string;
   value: number;
+  step?: number;
+  min?: number;
+  max?: number;
   onChange: (value: number) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
@@ -814,7 +814,9 @@ function NumberField({
       <Input
         type="number"
         inputMode="decimal"
-        step="0.25"
+        step={step}
+        min={min}
+        max={max}
         value={text ?? String(value)}
         onChange={(event) => {
           setText(event.target.value);
@@ -1001,6 +1003,114 @@ function SelectedRoom({
         <Trash2 />
         {t.floorplanDeleteRoom}
       </Button>
+    </Panel>
+  );
+}
+
+function SelectedItem({
+  item,
+  language,
+  onEdit,
+  onDelete,
+}: {
+  item: FloorplanItem;
+  language: string;
+  onEdit: (item: FloorplanItem) => void;
+  onDelete: () => void;
+}) {
+  const t = messages(language);
+  const size = itemSize(item);
+  const footprint = itemFootprint(item);
+  const rotation = item.rotation ?? 0;
+  // A plant is as deep as it is wide, and looks the same from every side.
+  const plant = item.kind === "monstera" || item.kind === "pilea";
+  const side = (label: string, key: "width" | "depth") => (
+    <NumberField
+      label={label}
+      value={size[key]}
+      step={0.1}
+      min={minItemSide}
+      max={maxItemSide}
+      onChange={(value) => onEdit({ ...item, [key]: clampItemSide(value) })}
+    />
+  );
+  return (
+    <Panel title={t.floorplanSelectedItem}>
+      <div className="min-w-0">
+        <p className="truncate font-medium">{t.floorplanItemKinds[item.kind]}</p>
+        <p className="text-sm text-muted-foreground">
+          {t.floorplanMarkerPosition(
+            formatMeters(item.x, language),
+            formatMeters(item.y, language),
+          )}
+          {" · "}
+          {t.floorplanDimensions(
+            formatMeters(footprint.width, language),
+            formatMeters(footprint.depth, language),
+          )}
+        </p>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        {plant ? (
+          <NumberField
+            label={t.floorplanSize}
+            value={size.width}
+            step={0.1}
+            min={minItemSide}
+            max={maxItemSide}
+            onChange={(value) =>
+              onEdit({
+                ...item,
+                width: clampItemSide(value),
+                depth: clampItemSide(value),
+              })
+            }
+          />
+        ) : (
+          <>
+            {side(t.floorplanWidth, "width")}
+            {side(t.floorplanDepth, "depth")}
+          </>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {!plant && (
+          <Button
+            variant="outline"
+            aria-label={t.floorplanRotate}
+            onClick={() => {
+              const { rotation: _, ...rest } = item;
+              const next = ((rotation + 90) % 360) as FloorplanRotation;
+              onEdit(next ? { ...rest, rotation: next } : rest);
+            }}
+          >
+            <RotateCw />
+            {t.floorplanRotate}
+            <span data-rotation className="text-muted-foreground tabular-nums">
+              {rotation}°
+            </span>
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          aria-pressed={!!item.flip}
+          onClick={() => {
+            const { flip, ...rest } = item;
+            onEdit(flip ? rest : { ...rest, flip: true });
+          }}
+        >
+          <FlipHorizontal2 />
+          {t.floorplanFlip}
+        </Button>
+        <Button
+          variant="outline"
+          className="text-destructive"
+          onClick={onDelete}
+        >
+          <Trash2 />
+          {t.floorplanRemoveItem}
+        </Button>
+      </div>
     </Panel>
   );
 }

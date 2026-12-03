@@ -316,6 +316,31 @@ function FloorCanvas({
                   >
                     <feGaussianBlur stdDeviation="5" />
                   </filter>
+                  <filter
+                    id={`${id}-contact`}
+                    x="-30%"
+                    y="-30%"
+                    width="160%"
+                    height="160%"
+                  >
+                    <feGaussianBlur stdDeviation="1.6" />
+                  </filter>
+                  {/* Drawn in meters and laid on the floor, boards along x. */}
+                  <pattern
+                    id={`${id}-planks`}
+                    width="1.6"
+                    height="0.36"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="matrix(33.5 18.8 -33.5 18.8 0 0)"
+                  >
+                    <rect width="1.6" height="0.18" fill="var(--plan-plank)" />
+                    <path
+                      d="M0 0H1.6M0 0.18H1.6M0.5 0V0.18M1.3 0.18V0.36"
+                      fill="none"
+                      stroke="var(--plan-seam)"
+                      strokeWidth="0.016"
+                    />
+                  </pattern>
                   {lamps.map(
                     (lamp, index) =>
                       lamp.brightness > 0 && (
@@ -552,6 +577,25 @@ function RoomScene({
   ];
   const tone = layer === "security" ? roomTone(room) : null;
   const clip = (surface: string) => `${id}-${surface}-${index}`;
+  // Daylight on a wall fades from its cap to the floor. The gradient runs
+  // square to the wall's slanted edges, so it stays level along the wall.
+  const sheen = (surface: "left" | "top", height: number) => {
+    const [sx, sy] = corner(x, y, height);
+    const round = (value: number) => Math.round(value * 10) / 10;
+    return (
+      <linearGradient
+        id={clip(`${surface}-sheen`)}
+        gradientUnits="userSpaceOnUse"
+        x1={sx}
+        y1={sy}
+        x2={round(sx + (surface === "left" ? 0.427 : -0.427) * height)}
+        y2={round(sy + 0.761 * height)}
+      >
+        <stop offset="0" stopColor="#fffdf8" stopOpacity="0.24" />
+        <stop offset="1" stopColor="#5c4c3a" stopOpacity="0.07" />
+      </linearGradient>
+    );
+  };
   return (
     <g data-room={room.id} className="cursor-pointer" onClick={onPick}>
       <defs>
@@ -564,6 +608,8 @@ function RoomScene({
         <clipPath id={clip("top")}>
           <polygon points={points(top)} />
         </clipPath>
+        {sheen("left", walls.left.height)}
+        {sheen("top", walls.top.height)}
       </defs>
       <polygon
         points={points([
@@ -600,6 +646,16 @@ function RoomScene({
         points={points(floor)}
         fill={floorFill(room, index, layer)}
       />
+      {/* Oak and sand floors are boarded; the pale third one stays plain. */}
+      {index % 3 !== 1 && (
+        <polygon
+          data-planks={room.id}
+          points={points(floor)}
+          fill={`url(#${id}-planks)`}
+        />
+      )}
+      <polygon points={points(left)} fill={`url(#${clip("left-sheen")})`} />
+      <polygon points={points(top)} fill={`url(#${clip("top-sheen")})`} />
       <polygon
         points={points([floor[0], floor[3], corner(x + 0.35, front), corner(x + 0.35, y)])}
         fill="var(--plan-occlusion)"
@@ -724,7 +780,7 @@ function Standing({
       key: `item:${item.id}`,
       // A rug lies under everything else.
       depth: item.kind === "rug" ? -Infinity : depth(item),
-      node: <FloorplanItemArt item={item} />,
+      node: <FloorplanItemArt item={item} contact={`${id}-contact`} />,
     })),
     ...lamps.map((lamp) => ({
       key: `lamp:${lamp.entityId}`,
@@ -825,8 +881,8 @@ function RoomPill({
       data-room-pill={room.id}
       aria-pressed={selected}
       className={cn(
-        "flex max-w-32 flex-col items-center rounded-[0.6rem] bg-card/85 px-2 py-0.5 text-center shadow-sm backdrop-blur-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
-        selected && "ring-1 ring-foreground/25",
+        "flex max-w-32 flex-col items-center rounded-[0.6rem] border border-foreground/8 bg-card/88 px-2 py-0.5 text-center shadow-[0_1px_2px_rgb(0_0_0/0.05),0_3px_10px_rgb(0_0_0/0.09)] backdrop-blur-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
+        selected && "border-foreground/30",
       )}
       onClick={onPick}
     >

@@ -452,6 +452,9 @@ a {
   --plan-plinth-light: #dfd7cb;
   --plan-plinth-dark: #cfc5b7;
   --plan-shadow: rgb(92 76 58 / 0.13);
+  --plan-contact: rgb(92 76 58 / 0.3);
+  --plan-plank: rgb(120 84 48 / 0.05);
+  --plan-seam: rgb(120 84 48 / 0.11);
   --plan-occlusion: rgb(92 76 58 / 0.08);
   --plan-shade-lit: transparent;
   --plan-shade-unlit: rgb(60 54 48 / 0.14);
@@ -468,6 +471,7 @@ a {
   --plan-plinth-light: #252329;
   --plan-plinth-dark: #1c1a1f;
   --plan-shadow: rgb(0 0 0 / 0.52);
+  --plan-contact: rgb(0 0 0 / 0.5);
   --plan-shade-lit: rgb(26 22 30 / 0.16);
   --plan-shade-unlit: rgb(20 22 34 / 0.58);
   --plan-shade-neutral: rgb(20 22 34 / 0.38);

@@ -48,6 +48,9 @@ MAX_ID_LENGTH = 100
 MAX_COORDINATE = 200.0
 MIN_ROOM_SIDE = 0.5
 MAX_ROOM_SIDE = 50.0
+MIN_ITEM_SIDE = 0.2
+MAX_ITEM_SIDE = 20.0
+ITEM_ROTATIONS = (0, 90, 180, 270)
 
 
 def _unique(key: str) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
@@ -82,6 +85,15 @@ def _metres(minimum: float, maximum: float) -> vol.All:
     # Range runs before Coerce so an integer too large for a float is rejected
     # instead of raising OverflowError.
     return vol.All(_real, vol.Range(min=minimum, max=maximum), vol.Coerce(float))
+
+
+def _rotation(value: object) -> int:
+    # 90.0 and True equal 90 and 1, so membership alone would let them through.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise vol.Invalid("Expected an integer rotation")
+    if value not in ITEM_ROTATIONS:
+        raise vol.Invalid(f"Expected a rotation in {ITEM_ROTATIONS}")
+    return value
 
 
 def _area_or_label(room: dict[str, Any]) -> dict[str, Any]:
@@ -184,6 +196,7 @@ _ID = vol.All(str, vol.Length(min=1, max=MAX_ID_LENGTH))
 _NAME = vol.All(str, vol.Strip, vol.Length(min=1, max=MAX_NAME_LENGTH))
 _POSITION = _metres(-MAX_COORDINATE, MAX_COORDINATE)
 _SIDE = _metres(MIN_ROOM_SIDE, MAX_ROOM_SIDE)
+_ITEM_SIDE = _metres(MIN_ITEM_SIDE, MAX_ITEM_SIDE)
 FLOORPLAN_ROOM_SCHEMA = vol.All(
     vol.Schema(
         {
@@ -207,6 +220,7 @@ FLOORPLAN_MARKER_SCHEMA = vol.Schema(
 )
 FLOORPLAN_ITEM_KINDS = (
     "sofa",
+    "l_sofa",
     "coffee_table",
     "dining_table",
     "bed",
@@ -223,6 +237,9 @@ FLOORPLAN_ITEM_SCHEMA = vol.Schema(
         vol.Required("x"): _POSITION,
         vol.Required("y"): _POSITION,
         vol.Optional("flip"): bool,
+        vol.Optional("width"): _ITEM_SIDE,
+        vol.Optional("depth"): _ITEM_SIDE,
+        vol.Optional("rotation"): _rotation,
     }
 )
 FLOOR_SCHEMA = vol.Schema(

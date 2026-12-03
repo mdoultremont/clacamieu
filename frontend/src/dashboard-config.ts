@@ -1,6 +1,8 @@
 import { isEntityDisplay } from "./room-display";
+import { clampItemSide } from "./floorplan-view";
 import {
   floorplanItemKinds,
+  floorplanRotations,
   vacuumSections,
   type DashboardConfig,
   type FloorplanConfig,
@@ -9,6 +11,7 @@ import {
   type FloorplanItemKind,
   type FloorplanMarker,
   type FloorplanRoom,
+  type FloorplanRotation,
   type HomeCard,
   type RoomConfig,
   type RoomEntityConfig,
@@ -136,6 +139,8 @@ const within = (value: unknown, min: number, max: number): value is number =>
   Number.isFinite(value) &&
   value >= min &&
   value <= max;
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
 const position = (value: unknown) => within(value, -200, 200);
 const side = (value: unknown) => within(value, 0.5, 50);
 const identifier = (value: unknown): value is string =>
@@ -187,7 +192,11 @@ function parseFloorplanItem(value: unknown): FloorplanItem | null {
     !floorplanItemKinds.includes(value.kind as FloorplanItemKind) ||
     !position(value.x) ||
     !position(value.y) ||
-    (value.flip !== undefined && typeof value.flip !== "boolean")
+    (value.flip !== undefined && typeof value.flip !== "boolean") ||
+    (value.width !== undefined && !finite(value.width)) ||
+    (value.depth !== undefined && !finite(value.depth)) ||
+    (value.rotation !== undefined &&
+      !floorplanRotations.includes(value.rotation as FloorplanRotation))
   )
     return null;
   return {
@@ -195,6 +204,10 @@ function parseFloorplanItem(value: unknown): FloorplanItem | null {
     kind: value.kind as FloorplanItemKind,
     x: value.x as number,
     y: value.y as number,
+    ...(value.width !== undefined && { width: clampItemSide(value.width) }),
+    ...(value.depth !== undefined && { depth: clampItemSide(value.depth) }),
+    ...(value.rotation !== undefined &&
+      value.rotation !== 0 && { rotation: value.rotation as FloorplanRotation }),
     ...(value.flip === true && { flip: true }),
   };
 }
