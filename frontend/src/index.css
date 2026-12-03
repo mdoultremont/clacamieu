@@ -437,3 +437,57 @@ a {
 [data-drag-handle] {
   touch-action: none;
 }
+
+/* The floor plan diorama keeps its plaster and oak in both themes; the dark
+   theme lowers the room light instead of repainting the materials. */
+.plan-scene {
+  --plan-backdrop: radial-gradient(circle at 50% 42%, #fcfaf7 0%, #efeae2 100%);
+  --plan-wall-light: #ede6dc;
+  --plan-wall-dark: #e4dcd0;
+  --plan-wall-cap: #faf7f2;
+  --plan-wall-end: #d9d0c3;
+  --plan-floor-1: #e9c59d;
+  --plan-floor-2: #f3eee7;
+  --plan-floor-3: #f0e4d2;
+  --plan-plinth-light: #dfd7cb;
+  --plan-plinth-dark: #cfc5b7;
+  --plan-shadow: rgb(92 76 58 / 0.13);
+  --plan-contact: rgb(92 76 58 / 0.3);
+  --plan-plank: rgb(120 84 48 / 0.05);
+  --plan-seam: rgb(120 84 48 / 0.11);
+  --plan-occlusion: rgb(92 76 58 / 0.08);
+  --plan-shade-lit: transparent;
+  --plan-shade-unlit: rgb(60 54 48 / 0.14);
+  --plan-shade-neutral: transparent;
+  --plan-object-lit: none;
+  --plan-object-unlit: brightness(0.94) saturate(0.9);
+  --plan-object-neutral: none;
+  --plan-glow: 0.7;
+  --plan-select: #8a6a45;
+  --plan-threshold: #c9a57a;
+  --plan-frame: #54463a;
+  --plan-glass-top: #eef8ff;
+  --plan-glass-bottom: #b3d8f1;
+  --plan-glass-shine: 0.55;
+  --plan-daylight: rgb(255 250 235 / 0.34);
+  background: var(--plan-backdrop);
+}
+:host([data-theme="dark"]) .plan-scene {
+  --plan-backdrop: radial-gradient(circle at 50% 38%, #2a282c 0%, #17161a 100%);
+  --plan-plinth-light: #252329;
+  --plan-plinth-dark: #1c1a1f;
+  --plan-shadow: rgb(0 0 0 / 0.52);
+  --plan-contact: rgb(0 0 0 / 0.5);
+  --plan-shade-lit: rgb(26 22 30 / 0.16);
+  --plan-shade-unlit: rgb(20 22 34 / 0.58);
+  --plan-shade-neutral: rgb(20 22 34 / 0.38);
+  --plan-object-lit: brightness(0.96);
+  --plan-object-unlit: brightness(0.48) saturate(0.8);
+  --plan-object-neutral: brightness(0.66);
+  --plan-glow: 1;
+  --plan-select: #f5b85c;
+  --plan-glass-top: #3b4c70;
+  --plan-glass-bottom: #161d2f;
+  --plan-glass-shine: 0.1;
+  --plan-daylight: transparent;
+}

@@ -850,9 +850,11 @@ function RoomMap({
  * zoomed map, and a double tap toggles between the fitted map and a closer look.
  * A fitted map leaves vertical drags to the page.
  */
-function useMapZoom(
+export function useMapZoom(
   ref: RefObject<HTMLElement | null>,
   enabled: boolean,
+  /** Returns the map to its fit whenever this value changes. */
+  resetKey?: unknown,
 ): MapZoom {
   const [zoom, setZoom] = useState(fitted);
   useEffect(() => {
@@ -936,7 +938,7 @@ function useMapZoom(
       const tapped =
         event.type === "pointerup" &&
         !moved &&
-        !(event.target as Element).closest("button");
+        !(event.target as Element).closest("button, [role='button']");
       if (!tapped) return;
       const point = local(event);
       if (
@@ -1000,7 +1002,7 @@ function useMapZoom(
       element.removeEventListener("click", click, true);
       element.removeEventListener("wheel", wheel);
     };
-  }, [ref, enabled]);
+  }, [ref, enabled, resetKey]);
   return zoom;
 }
 

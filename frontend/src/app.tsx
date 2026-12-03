@@ -26,11 +26,13 @@ import {
 } from "./navigation";
 import { Comfort } from "./components/comfort";
 import { Garden } from "./components/garden";
+import { Floorplan } from "./components/floorplan";
 import { buildComfortView } from "./comfort-view";
 import { buildGardenView } from "./garden-view";
 import { More } from "./components/more";
 import { withRoomEntities } from "./config-editor";
 import { parseDashboardConfig } from "./dashboard-config";
+import { pruneMissingFloorplanAreas } from "./floorplan-view";
 import { buildHomeView } from "./home-view";
 import { buildRoomLighting, lightingControllers } from "./room-lighting";
 import { messages } from "./i18n";
@@ -160,9 +162,15 @@ export function App({
     { key: "more", label: t.more, icon: Ellipsis },
   ] as const;
   const saveConfig = async (next: DashboardConfig) => {
+    const cleaned = next.floorplan
+      ? {
+          ...next,
+          floorplan: pruneMissingFloorplanAreas(next.floorplan, hass.areas),
+        }
+      : next;
     const saved = await hass.callWS<unknown>({
       type: "clacamieu/dashboard/config/update",
-      ...next,
+      ...cleaned,
     });
     setConfig(parseDashboardConfig(saved));
   };
@@ -295,6 +303,20 @@ export function App({
                   busy={busy}
                   error={error}
                 />
+              ) : route.screen === "floorplan" ? (
+                <Floorplan
+                  hass={hass}
+                  config={config}
+                  controllers={controllers}
+                  onAction={runAction}
+                  busy={busy}
+                  error={error}
+                  onSave={
+                    hass.user.is_admin && configLoaded
+                      ? (floorplan) => saveConfig({ ...config, floorplan })
+                      : undefined
+                  }
+                />
               ) : (
                 <More
                   hass={hass}
@@ -338,7 +360,8 @@ export function App({
                       : route.screen === "vacuum" ||
                           route.screen === "system" ||
                           route.screen === "comfort" ||
-                          route.screen === "garden"
+                          route.screen === "garden" ||
+                          route.screen === "floorplan"
                         ? "more"
                         : route.screen) === key
                       ? "page"

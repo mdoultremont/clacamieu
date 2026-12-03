@@ -1,7 +1,22 @@
 import { isEntityDisplay } from "./room-display";
+import { clampItemSide, clampOpeningWidth } from "./floorplan-view";
 import {
+  floorplanItemKinds,
+  floorplanOpeningKinds,
+  floorplanRotations,
+  floorplanWallAxes,
   vacuumSections,
   type DashboardConfig,
+  type FloorplanConfig,
+  type FloorplanFloor,
+  type FloorplanItem,
+  type FloorplanItemKind,
+  type FloorplanMarker,
+  type FloorplanOpening,
+  type FloorplanOpeningKind,
+  type FloorplanRoom,
+  type FloorplanRotation,
+  type FloorplanWallAxis,
   type HomeCard,
   type RoomConfig,
   type RoomEntityConfig,
@@ -124,6 +139,146 @@ function parseVacuum(value: unknown): VacuumConfig | null {
   return sections && { sections };
 }
 
+const within = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" &&
+  Number.isFinite(value) &&
+  value >= min &&
+  value <= max;
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const position = (value: unknown) => within(value, -200, 200);
+const side = (value: unknown) => within(value, 0.5, 50);
+const identifier = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= 100;
+
+function parseFloorplanRoom(value: unknown): FloorplanRoom | null {
+  if (
+    !record(value) ||
+    !identifier(value.id) ||
+    !position(value.x) ||
+    !position(value.y) ||
+    !side(value.width) ||
+    !side(value.height)
+  )
+    return null;
+  if (value.area_id !== undefined && !identifier(value.area_id)) return null;
+  const label = typeof value.label === "string" ? value.label.trim() : "";
+  if (value.area_id === undefined && !label) return null;
+  return {
+    id: value.id,
+    ...(value.area_id !== undefined && { area_id: value.area_id }),
+    ...(label && { label }),
+    x: value.x as number,
+    y: value.y as number,
+    width: value.width as number,
+    height: value.height as number,
+  };
+}
+
+function parseFloorplanMarker(value: unknown): FloorplanMarker | null {
+  return record(value) &&
+    entityId(value.entity_id) &&
+    position(value.x) &&
+    position(value.y)
+    ? {
+        entity_id: value.entity_id,
+        x: value.x as number,
+        y: value.y as number,
+      }
+    : null;
+}
+
+const maxFloorItems = 500;
+
+function parseFloorplanItem(value: unknown): FloorplanItem | null {
+  if (
+    !record(value) ||
+    !identifier(value.id) ||
+    !floorplanItemKinds.includes(value.kind as FloorplanItemKind) ||
+    !position(value.x) ||
+    !position(value.y) ||
+    (value.flip !== undefined && typeof value.flip !== "boolean") ||
+    (value.width !== undefined && !finite(value.width)) ||
+    (value.depth !== undefined && !finite(value.depth)) ||
+    (value.rotation !== undefined &&
+      !floorplanRotations.includes(value.rotation as FloorplanRotation))
+  )
+    return null;
+  return {
+    id: value.id,
+    kind: value.kind as FloorplanItemKind,
+    x: value.x as number,
+    y: value.y as number,
+    ...(value.width !== undefined && { width: clampItemSide(value.width) }),
+    ...(value.depth !== undefined && { depth: clampItemSide(value.depth) }),
+    ...(value.rotation !== undefined &&
+      value.rotation !== 0 && { rotation: value.rotation as FloorplanRotation }),
+    ...(value.flip === true && { flip: true }),
+  };
+}
+
+const maxFloorOpenings = 200;
+
+function parseFloorplanOpening(value: unknown): FloorplanOpening | null {
+  if (
+    !record(value) ||
+    !identifier(value.id) ||
+    !floorplanOpeningKinds.includes(value.kind as FloorplanOpeningKind) ||
+    !floorplanWallAxes.includes(value.axis as FloorplanWallAxis) ||
+    !position(value.x) ||
+    !position(value.y) ||
+    (value.width !== undefined && !finite(value.width))
+  )
+    return null;
+  return {
+    id: value.id,
+    kind: value.kind as FloorplanOpeningKind,
+    x: value.x as number,
+    y: value.y as number,
+    axis: value.axis as FloorplanWallAxis,
+    ...(value.width !== undefined && { width: clampOpeningWidth(value.width) }),
+  };
+}
+
+function parseFloor(value: unknown): FloorplanFloor | null {
+  if (!record(value) || !identifier(value.id)) return null;
+  const name = typeof value.name === "string" ? value.name.trim() : "";
+  const rooms = parseList(value.rooms, parseFloorplanRoom, (room) => room.id);
+  const markers = parseList(
+    value.markers,
+    parseFloorplanMarker,
+    (marker) => marker.entity_id,
+  );
+  // A plan saved before furniture existed has no list of it.
+  const items = parseList(
+    value.items,
+    parseFloorplanItem,
+    (item) => item.id,
+  )?.slice(0, maxFloorItems);
+  const openings = parseList(
+    value.openings,
+    parseFloorplanOpening,
+    (opening) => opening.id,
+  )?.slice(0, maxFloorOpenings);
+  return name && rooms && markers
+    ? {
+        id: value.id,
+        name,
+        rooms,
+        markers,
+        ...(items?.length && { items }),
+        ...(openings?.length && { openings }),
+      }
+    : null;
+}
+
+function parseFloorplan(value: unknown): FloorplanConfig | null {
+  const floors = record(value)
+    ? parseList(value.floors, parseFloor, (floor) => floor.id)
+    : null;
+  return floors && { floors };
+}
+
 function parseList<T>(
   value: unknown,
   parse: (item: unknown) => T | null,
@@ -143,10 +298,12 @@ export function parseDashboardConfig(value: unknown): DashboardConfig {
   if (!record(value)) return { home_cards: null, rooms: null };
   const security = parseSecurity(value.security);
   const vacuum = parseVacuum(value.vacuum);
+  const floorplan = parseFloorplan(value.floorplan);
   return {
     home_cards: parseList(value.home_cards, parseCard, (card) => card.id),
     rooms: parseList(value.rooms, parseRoom, (room) => room.area_id),
     ...(security && { security }),
     ...(vacuum && { vacuum }),
+    ...(floorplan && { floorplan }),
   };
 }

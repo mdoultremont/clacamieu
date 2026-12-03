@@ -109,11 +109,94 @@ export const vacuumSections = [
 ] as const;
 export type VacuumSection = (typeof vacuumSections)[number];
 
+/** A rectangular room on a floor, in meters from the floor's origin. */
+export interface FloorplanRoom {
+  id: string;
+  area_id?: string;
+  /** The room's name on the plan, in place of its area name. */
+  label?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FloorplanMarker {
+  entity_id: string;
+  x: number;
+  y: number;
+}
+
+export const floorplanItemKinds = [
+  "sofa",
+  "l_sofa",
+  "coffee_table",
+  "dining_table",
+  "bed",
+  "desk",
+  "kitchen_island",
+  "monstera",
+  "pilea",
+  "rug",
+] as const;
+export type FloorplanItemKind = (typeof floorplanItemKinds)[number];
+
+export const floorplanRotations = [0, 90, 180, 270] as const;
+export type FloorplanRotation = (typeof floorplanRotations)[number];
+
+/** A piece of furniture or decor, centered on a point in meters. */
+export interface FloorplanItem {
+  id: string;
+  kind: FloorplanItemKind;
+  x: number;
+  y: number;
+  /** Meters along the piece's own length; its kind's default when absent. */
+  width?: number;
+  /** Meters from the piece's back to its front. */
+  depth?: number;
+  /** Degrees clockwise on the plan; the front faces down the plan at 0. */
+  rotation?: FloorplanRotation;
+  /** Mirrored along its own length, so a corner sofa's chaise changes side. */
+  flip?: boolean;
+}
+
+export const floorplanOpeningKinds = ["door", "window"] as const;
+export type FloorplanOpeningKind = (typeof floorplanOpeningKinds)[number];
+
+export const floorplanWallAxes = ["horizontal", "vertical"] as const;
+export type FloorplanWallAxis = (typeof floorplanWallAxes)[number];
+
+/** A door or a window, centered on a point of a wall in meters. */
+export interface FloorplanOpening {
+  id: string;
+  kind: FloorplanOpeningKind;
+  x: number;
+  y: number;
+  /** The way its wall runs on the plan: horizontal along x, vertical along y. */
+  axis: FloorplanWallAxis;
+  /** Meters along the wall; its kind's default when absent. */
+  width?: number;
+}
+
+export interface FloorplanFloor {
+  id: string;
+  name: string;
+  rooms: FloorplanRoom[];
+  markers: FloorplanMarker[];
+  items?: FloorplanItem[];
+  openings?: FloorplanOpening[];
+}
+
+export interface FloorplanConfig {
+  floors: FloorplanFloor[];
+}
+
 export interface DashboardConfig {
   home_cards: HomeCard[] | null;
   rooms: RoomConfig[] | null;
   security?: SecurityConfig | null;
   vacuum?: VacuumConfig | null;
+  floorplan?: FloorplanConfig | null;
 }
 
 export interface PanelInfo {

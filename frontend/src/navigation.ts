@@ -10,7 +10,8 @@ export type Route =
         | "vacuum"
         | "system"
         | "comfort"
-        | "garden";
+        | "garden"
+        | "floorplan";
     }
   | { screen: "room"; areaId: string };
 
@@ -41,6 +42,7 @@ export function parseRoute(path: string): Route {
     if (parts[3] === "systeme") return { screen: "system" };
     if (parts[3] === "confort") return { screen: "comfort" };
     if (parts[3] === "jardin") return { screen: "garden" };
+    if (parts[3] === "plan") return { screen: "floorplan" };
   }
   return { screen: "home" };
 }
@@ -69,6 +71,8 @@ export function routePath(route: Route): string {
       return "/clacamieu/plus/confort";
     case "garden":
       return "/clacamieu/plus/jardin";
+    case "floorplan":
+      return "/clacamieu/plus/plan";
   }
 }
 

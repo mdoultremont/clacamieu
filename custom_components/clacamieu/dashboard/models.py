@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+CONF_FLOORPLAN = "floorplan"
 CONF_HOME_CARDS = "home_cards"
 CONF_ROOMS = "rooms"
 CONF_SECURITY = "security"
@@ -23,6 +24,7 @@ class DashboardConfig:
     rooms: list[dict[str, Any]] | None = None
     security: dict[str, Any] | None = None
     vacuum: dict[str, Any] | None = None
+    floorplan: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> DashboardConfig:
@@ -30,7 +32,13 @@ class DashboardConfig:
         return cls(
             *(
                 deepcopy(data.get(key))
-                for key in (CONF_HOME_CARDS, CONF_ROOMS, CONF_SECURITY, CONF_VACUUM)
+                for key in (
+                    CONF_HOME_CARDS,
+                    CONF_ROOMS,
+                    CONF_SECURITY,
+                    CONF_VACUUM,
+                    CONF_FLOORPLAN,
+                )
             )
         )
 
@@ -42,5 +50,6 @@ class DashboardConfig:
                 CONF_ROOMS: self.rooms,
                 CONF_SECURITY: self.security,
                 CONF_VACUUM: self.vacuum,
+                CONF_FLOORPLAN: self.floorplan,
             }
         )

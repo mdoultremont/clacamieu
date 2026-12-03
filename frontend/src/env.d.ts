@@ -4,3 +4,7 @@ declare const __CLACAMIEU_DEV__: {
   token: string;
   services: boolean;
 } | null;
+declare module "*.webp" {
+  const url: string;
+  export default url;
+}
