@@ -23,7 +23,9 @@ from custom_components.clacamieu.const import (
 )
 from custom_components.clacamieu.dashboard.websocket import (
     FLOORPLAN_ITEM_KINDS,
+    FLOORPLAN_OPENING_KINDS,
     FLOORPLAN_SCHEMA,
+    FLOORPLAN_WALL_AXES,
 )
 
 
@@ -405,6 +407,68 @@ async def test_sized_and_rotated_items_survive_a_dashboard_reload(
 
 
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_doors_and_windows_survive_a_dashboard_reload(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_storage: dict[str, Any],
+) -> None:
+    """An opening keeps its kind, wall axis and width, also after a reload."""
+    entry = await _setup_dashboard(hass)
+    openings = [
+        {"id": "front", "kind": "door", "x": 1.0, "y": 0.0, "axis": "horizontal"},
+        {
+            "id": "patio",
+            "kind": "door",
+            "x": 0.0,
+            "y": 2.0,
+            "axis": "vertical",
+            "width": 10.0,
+        },
+        {"id": "bay", "kind": "window", "x": -200.0, "y": 200.0, "axis": "vertical"},
+        {
+            "id": "slit",
+            "kind": "window",
+            "x": 3.2,
+            "y": 4.0,
+            "axis": "horizontal",
+            "width": 0.4,
+        },
+    ]
+    sent = [dict(opening) for opening in openings]
+    sent[0].update(x=1)
+    sent[1].update(width=10)
+
+    updated = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": None,
+            "floorplan": {"floors": [_floor(openings=sent), _floor(id="first")]},
+        },
+    )
+    floors = updated["result"]["floorplan"]["floors"]
+    saved = floors[0]["openings"]
+    assert saved == openings
+    assert isinstance(saved[0]["x"], float)
+    assert isinstance(saved[1]["width"], float)
+    assert "width" not in saved[0]
+    assert "width" not in saved[2]
+    assert "openings" not in floors[1]
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert read_back["result"]["floorplan"]["floors"][0]["openings"] == openings
+    await hass.async_block_till_done()
+    stored = hass_storage["clacamieu.dashboard"]["data"]["floorplan"]
+    assert stored["floors"][0]["openings"] == openings
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert reloaded["result"]["floorplan"]["floors"][0]["openings"] == openings
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
 async def test_settings_stored_before_the_floorplan_load_without_one(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -450,6 +514,11 @@ def _marker(**changes: Any) -> dict[str, Any]:
 def _item(**changes: Any) -> dict[str, Any]:
     item = {"id": "a", "kind": "sofa", "x": 0, "y": 0}
     return {key: value for key, value in {**item, **changes}.items() if value != ...}
+
+
+def _opening(**changes: Any) -> dict[str, Any]:
+    opening = {"id": "a", "kind": "door", "x": 0, "y": 0, "axis": "horizontal"}
+    return {key: value for key, value in {**opening, **changes}.items() if value != ...}
 
 
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
@@ -515,6 +584,30 @@ def _item(**changes: Any) -> dict[str, Any]:
         [_floor(items=[_item(depth=20.1)])],
         [_floor(items=[_item(depth=None)])],
         [_floor(items=[_item(id=str(i)) for i in range(501)])],
+        [_floor(openings=None)],
+        [_floor(openings=[_opening(), _opening(kind="window", x=1)])],
+        [_floor(openings=[_opening(id="")])],
+        [_floor(openings=[_opening(id=...)])],
+        [_floor(openings=[_opening(kind="gate")])],
+        [_floor(openings=[_opening(kind="")])],
+        [_floor(openings=[_opening(kind=...)])],
+        [_floor(openings=[_opening(axis="diagonal")])],
+        [_floor(openings=[_opening(axis="")])],
+        [_floor(openings=[_opening(axis=None)])],
+        [_floor(openings=[_opening(axis=...)])],
+        [_floor(openings=[_opening(x=...)])],
+        [_floor(openings=[_opening(y=...)])],
+        [_floor(openings=[_opening(x=-200.1)])],
+        [_floor(openings=[_opening(y=200.1)])],
+        [_floor(openings=[_opening(x="1")])],
+        [_floor(openings=[_opening(y=True)])],
+        [_floor(openings=[_opening(width=0.39)])],
+        [_floor(openings=[_opening(width=10.1)])],
+        [_floor(openings=[_opening(width="1")])],
+        [_floor(openings=[_opening(width=True)])],
+        [_floor(openings=[_opening(width=None)])],
+        [_floor(openings=[_opening(extra=True)])],
+        [_floor(openings=[_opening(id=str(i)) for i in range(201)])],
     ],
 )
 async def test_settings_reject_invalid_floorplans(
@@ -554,6 +647,12 @@ def test_floorplan_rejects_non_finite_numbers(value: float) -> None:
         FLOORPLAN_SCHEMA({"floors": [_floor(items=[_item(width=value)])]})
     with pytest.raises(vol.Invalid):
         FLOORPLAN_SCHEMA({"floors": [_floor(items=[_item(depth=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(openings=[_opening(x=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(openings=[_opening(y=value)])]})
+    with pytest.raises(vol.Invalid):
+        FLOORPLAN_SCHEMA({"floors": [_floor(openings=[_opening(width=value)])]})
 
 
 def test_floorplan_accepts_the_most_items_a_floor_can_hold() -> None:
@@ -563,6 +662,19 @@ def test_floorplan_accepts_the_most_items_a_floor_can_hold() -> None:
         for i in range(500)
     ]
     assert FLOORPLAN_SCHEMA({"floors": [_floor(items=items)]})
+
+
+def test_floorplan_accepts_the_most_openings_a_floor_can_hold() -> None:
+    """A floor at the opening limit, on every kind and wall axis, is still valid."""
+    openings = [
+        _opening(
+            id=str(i),
+            kind=FLOORPLAN_OPENING_KINDS[i % len(FLOORPLAN_OPENING_KINDS)],
+            axis=FLOORPLAN_WALL_AXES[i // 2 % len(FLOORPLAN_WALL_AXES)],
+        )
+        for i in range(200)
+    ]
+    assert FLOORPLAN_SCHEMA({"floors": [_floor(openings=openings)]})
 
 
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")

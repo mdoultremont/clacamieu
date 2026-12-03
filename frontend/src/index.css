@@ -464,6 +464,12 @@ a {
   --plan-object-neutral: none;
   --plan-glow: 0.7;
   --plan-select: #8a6a45;
+  --plan-threshold: #c9a57a;
+  --plan-frame: #54463a;
+  --plan-glass-top: #eef8ff;
+  --plan-glass-bottom: #b3d8f1;
+  --plan-glass-shine: 0.55;
+  --plan-daylight: rgb(255 250 235 / 0.34);
   background: var(--plan-backdrop);
 }
 :host([data-theme="dark"]) .plan-scene {
@@ -480,4 +486,8 @@ a {
   --plan-object-neutral: brightness(0.66);
   --plan-glow: 1;
   --plan-select: #f5b85c;
+  --plan-glass-top: #3b4c70;
+  --plan-glass-bottom: #161d2f;
+  --plan-glass-shine: 0.1;
+  --plan-daylight: transparent;
 }

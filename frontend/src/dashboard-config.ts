@@ -1,8 +1,10 @@
 import { isEntityDisplay } from "./room-display";
-import { clampItemSide } from "./floorplan-view";
+import { clampItemSide, clampOpeningWidth } from "./floorplan-view";
 import {
   floorplanItemKinds,
+  floorplanOpeningKinds,
   floorplanRotations,
+  floorplanWallAxes,
   vacuumSections,
   type DashboardConfig,
   type FloorplanConfig,
@@ -10,8 +12,11 @@ import {
   type FloorplanItem,
   type FloorplanItemKind,
   type FloorplanMarker,
+  type FloorplanOpening,
+  type FloorplanOpeningKind,
   type FloorplanRoom,
   type FloorplanRotation,
+  type FloorplanWallAxis,
   type HomeCard,
   type RoomConfig,
   type RoomEntityConfig,
@@ -212,6 +217,29 @@ function parseFloorplanItem(value: unknown): FloorplanItem | null {
   };
 }
 
+const maxFloorOpenings = 200;
+
+function parseFloorplanOpening(value: unknown): FloorplanOpening | null {
+  if (
+    !record(value) ||
+    !identifier(value.id) ||
+    !floorplanOpeningKinds.includes(value.kind as FloorplanOpeningKind) ||
+    !floorplanWallAxes.includes(value.axis as FloorplanWallAxis) ||
+    !position(value.x) ||
+    !position(value.y) ||
+    (value.width !== undefined && !finite(value.width))
+  )
+    return null;
+  return {
+    id: value.id,
+    kind: value.kind as FloorplanOpeningKind,
+    x: value.x as number,
+    y: value.y as number,
+    axis: value.axis as FloorplanWallAxis,
+    ...(value.width !== undefined && { width: clampOpeningWidth(value.width) }),
+  };
+}
+
 function parseFloor(value: unknown): FloorplanFloor | null {
   if (!record(value) || !identifier(value.id)) return null;
   const name = typeof value.name === "string" ? value.name.trim() : "";
@@ -227,8 +255,20 @@ function parseFloor(value: unknown): FloorplanFloor | null {
     parseFloorplanItem,
     (item) => item.id,
   )?.slice(0, maxFloorItems);
+  const openings = parseList(
+    value.openings,
+    parseFloorplanOpening,
+    (opening) => opening.id,
+  )?.slice(0, maxFloorOpenings);
   return name && rooms && markers
-    ? { id: value.id, name, rooms, markers, ...(items?.length && { items }) }
+    ? {
+        id: value.id,
+        name,
+        rooms,
+        markers,
+        ...(items?.length && { items }),
+        ...(openings?.length && { openings }),
+      }
     : null;
 }
 

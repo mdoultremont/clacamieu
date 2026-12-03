@@ -160,12 +160,31 @@ export interface FloorplanItem {
   flip?: boolean;
 }
 
+export const floorplanOpeningKinds = ["door", "window"] as const;
+export type FloorplanOpeningKind = (typeof floorplanOpeningKinds)[number];
+
+export const floorplanWallAxes = ["horizontal", "vertical"] as const;
+export type FloorplanWallAxis = (typeof floorplanWallAxes)[number];
+
+/** A door or a window, centered on a point of a wall in meters. */
+export interface FloorplanOpening {
+  id: string;
+  kind: FloorplanOpeningKind;
+  x: number;
+  y: number;
+  /** The way its wall runs on the plan: horizontal along x, vertical along y. */
+  axis: FloorplanWallAxis;
+  /** Meters along the wall; its kind's default when absent. */
+  width?: number;
+}
+
 export interface FloorplanFloor {
   id: string;
   name: string;
   rooms: FloorplanRoom[];
   markers: FloorplanMarker[];
   items?: FloorplanItem[];
+  openings?: FloorplanOpening[];
 }
 
 export interface FloorplanConfig {

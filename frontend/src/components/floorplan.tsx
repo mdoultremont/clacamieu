@@ -16,18 +16,23 @@ import {
   floorplanLayers,
   isoPoint,
   markerLayer,
+  openingWall,
+  openingWidth,
   roomAt,
   thermalTint,
   type FloorplanFloorView,
   type FloorplanLayer,
   type FloorplanMarkerView,
   type FloorplanRoomView,
+  type IsoFrame,
+  type OpeningWall,
 } from "../floorplan-view";
 import { messages } from "../i18n";
 import type {
   DashboardConfig,
   FloorplanConfig,
   FloorplanItem,
+  FloorplanOpening,
   HassLike,
   ServiceAction,
 } from "../types";
@@ -220,6 +225,10 @@ function floorFill(
 
 type Mood = "lit" | "unlit" | "neutral";
 type Lamp = FloorplanMarkerView & { brightness: number };
+type PlacedOpening = {
+  opening: FloorplanOpening;
+  wall: OpeningWall<FloorplanRoomView>;
+};
 
 function FloorCanvas({
   floor,
@@ -275,6 +284,12 @@ function FloorCanvas({
     setSelectedId(room.id);
     if (layer === "lights" && !busy) void toggle(room);
   }
+  const openings = floor.openings.map(
+    (opening): PlacedOpening => ({
+      opening,
+      wall: openingWall(floor.rooms, opening),
+    }),
+  );
   // Back rooms are painted first, so a nearer wall covers what stands behind it.
   const ordered = floor.rooms
     .map((room, index) => ({ room, index }))
@@ -408,6 +423,10 @@ function FloorCanvas({
                       lamps={roomLamps}
                       glowId={(lamp) => `${id}-glow-${lamps.indexOf(lamp)}`}
                       items={inRoom(floor.items, room)}
+                      openings={openings.filter(
+                        ({ wall }) => wall.room === room,
+                      )}
+                      frame={frame}
                       onPick={() => pick(room)}
                     />
                   );
@@ -419,6 +438,17 @@ function FloorCanvas({
                   glowId={(lamp) => `${id}-glow-${lamps.indexOf(lamp)}`}
                   items={inRoom(floor.items, null)}
                 />
+                {openings.map(
+                  (placed) =>
+                    !placed.wall.room && (
+                      <OpeningArt
+                        key={placed.opening.id}
+                        id={`${id}-opening-${placed.opening.id}`}
+                        placed={placed}
+                        mood="neutral"
+                      />
+                    ),
+                )}
               </svg>
               {floor.rooms.map((room) => (
                 <div
@@ -511,6 +541,8 @@ function RoomScene({
   lamps,
   glowId,
   items,
+  openings,
+  frame,
   onPick,
 }: {
   id: string;
@@ -523,6 +555,9 @@ function RoomScene({
   lamps: Lamp[];
   glowId: (lamp: Lamp) => string;
   items: FloorplanItem[];
+  /** The doors and windows on this room's edges. */
+  openings: PlacedOpening[];
+  frame: IsoFrame;
   onPick: () => void;
 }) {
   const { x, y } = room;
@@ -577,6 +612,20 @@ function RoomScene({
   ];
   const tone = layer === "security" ? roomTone(room) : null;
   const clip = (surface: string) => `${id}-${surface}-${index}`;
+  // A door takes its piece out of the wall, so the room behind shows through.
+  const doors = openings.filter(
+    ({ opening, wall }) => wall.back && opening.kind === "door",
+  );
+  const art = (placed: PlacedOpening) => (
+    <OpeningArt
+      key={placed.opening.id}
+      id={clip(`opening-${placed.opening.id}`)}
+      placed={placed}
+      mood={mood}
+      floorClip={clip("floor")}
+      soft={`${id}-contact`}
+    />
+  );
   // Daylight on a wall fades from its cap to the floor. The gradient runs
   // square to the wall's slanted edges, so it stays level along the wall.
   const sheen = (surface: "left" | "top", height: number) => {
@@ -610,132 +659,150 @@ function RoomScene({
         </clipPath>
         {sheen("left", walls.left.height)}
         {sheen("top", walls.top.height)}
+        {doors.length > 0 && (
+          <mask
+            id={clip("doors")}
+            maskUnits="userSpaceOnUse"
+            x={frame.x}
+            y={frame.y}
+            width={frame.width}
+            height={frame.height}
+          >
+            <rect
+              x={frame.x}
+              y={frame.y}
+              width={frame.width}
+              height={frame.height}
+              fill="#fff"
+            />
+            {doors.map((placed) => (
+              <polygon
+                key={placed.opening.id}
+                data-door-cut={placed.opening.id}
+                points={points(doorway(placed))}
+                fill="#000"
+              />
+            ))}
+          </mask>
+        )}
       </defs>
-      <polygon
-        points={points([
-          floor[3],
-          floor[2],
-          corner(right, front, -12),
-          corner(x, front, -12),
-        ])}
-        fill="var(--plan-plinth-light)"
-      />
-      <polygon
-        points={points([
-          floor[1],
-          floor[2],
-          corner(right, front, -12),
-          corner(right, y, -12),
-        ])}
-        fill="var(--plan-plinth-dark)"
-      />
-      <polygon
-        data-wall="left"
-        data-height={walls.left.height}
-        points={points(left)}
-        fill="var(--plan-wall-light)"
-      />
-      <polygon
-        data-wall="top"
-        data-height={walls.top.height}
-        points={points(top)}
-        fill="var(--plan-wall-dark)"
-      />
-      <polygon
-        data-floor={room.id}
-        points={points(floor)}
-        fill={floorFill(room, index, layer)}
-      />
-      {/* Oak and sand floors are boarded; the pale third one stays plain. */}
-      {index % 3 !== 1 && (
+      <g mask={doors.length ? `url(#${clip("doors")})` : undefined}>
         <polygon
-          data-planks={room.id}
-          points={points(floor)}
-          fill={`url(#${id}-planks)`}
+          points={points([
+            floor[3],
+            floor[2],
+            corner(right, front, -12),
+            corner(x, front, -12),
+          ])}
+          fill="var(--plan-plinth-light)"
         />
-      )}
-      <polygon points={points(left)} fill={`url(#${clip("left-sheen")})`} />
-      <polygon points={points(top)} fill={`url(#${clip("top-sheen")})`} />
-      <polygon
-        points={points([floor[0], floor[3], corner(x + 0.35, front), corner(x + 0.35, y)])}
-        fill="var(--plan-occlusion)"
-      />
-      <polygon
-        points={points([floor[0], floor[1], corner(right, y + 0.35), corner(x, y + 0.35)])}
-        fill="var(--plan-occlusion)"
-      />
-      {ends.map((end, side) => (
-        <polygon key={side} points={points(end)} fill="var(--plan-wall-end)" />
-      ))}
-      {caps.map((cap, side) => (
-        <polygon key={side} points={points(cap)} fill="var(--plan-wall-cap)" />
-      ))}
-      <polygon
-        points={points([
-          left[3],
-          left[1],
-          floor[3],
-          floor[2],
-          floor[1],
-          top[2],
-          top[3],
-          caps[1][1],
-          caps[1][0],
-          caps[0][0],
-          caps[0][3],
-          left[2],
-        ])}
-        fill={`var(--plan-shade-${mood})`}
-        style={{ transition: "fill 240ms" }}
-      />
-      <g style={{ opacity: "var(--plan-glow)" }}>
-        {lamps.map((lamp) => {
-          if (!lamp.brightness) return null;
-          // The light reaches further the brighter it burns.
-          const reach = 1.5 + 2.5 * lamp.brightness;
-          const [cx, cy] = corner(lamp.x, lamp.y);
-          const wash = (distance: number) =>
-            Math.round(Math.min(1, Math.max(0.2, 1 - distance / (reach * 1.3))) * 100) / 100;
-          const onLeft = corner(x, lamp.y, walls.left.height * 0.45);
-          const onTop = corner(lamp.x, y, walls.top.height * 0.45);
-          const fill = `url(#${glowId(lamp)})`;
-          return (
-            <g key={lamp.entityId}>
-              <ellipse
-                data-glow={lamp.entityId}
-                data-surface="floor"
-                cx={cx}
-                cy={cy}
-                rx={Math.round(reach * 40)}
-                ry={Math.round(reach * 22.5)}
-                fill={fill}
-                clipPath={`url(#${clip("floor")})`}
-              />
-              <ellipse
-                data-glow={lamp.entityId}
-                data-surface="left"
-                cx={onLeft[0]}
-                cy={onLeft[1]}
-                rx={Math.round(reach * 30)}
-                ry={Math.round(walls.left.height * 1.3)}
-                fill={fill}
-                opacity={wash(lamp.x - x)}
-                clipPath={`url(#${clip("left")})`}
-              />
-              <ellipse
-                data-glow={lamp.entityId}
-                data-surface="top"
-                cx={onTop[0]}
-                cy={onTop[1]}
-                rx={Math.round(reach * 30)}
-                ry={Math.round(walls.top.height * 1.3)}
-                fill={fill}
-                opacity={wash(lamp.y - y)}
-                clipPath={`url(#${clip("top")})`}
-              />
-            </g>
-          );
-        })}
+        <polygon
+          points={points([
+            floor[1],
+            floor[2],
+            corner(right, front, -12),
+            corner(right, y, -12),
+          ])}
+          fill="var(--plan-plinth-dark)"
+        />
+        <polygon
+          data-wall="left"
+          data-height={walls.left.height}
+          points={points(left)}
+          fill="var(--plan-wall-light)"
+        />
+        <polygon
+          data-wall="top"
+          data-height={walls.top.height}
+          points={points(top)}
+          fill="var(--plan-wall-dark)"
+        />
+        <polygon
+          data-floor={room.id}
+          points={points(floor)}
+          fill={floorFill(room, index, layer)}
+        />
+        {/* Oak and sand floors are boarded; the pale third one stays plain. */}
+        {index % 3 !== 1 && (
+          <polygon
+            data-planks={room.id}
+            points={points(floor)}
+            fill={`url(#${id}-planks)`}
+          />
+        )}
+        <polygon points={points(left)} fill={`url(#${clip("left-sheen")})`} />
+        <polygon points={points(top)} fill={`url(#${clip("top-sheen")})`} />
+        <polygon
+          points={points([floor[0], floor[3], corner(x + 0.35, front), corner(x + 0.35, y)])}
+          fill="var(--plan-occlusion)"
+        />
+        <polygon
+          points={points([floor[0], floor[1], corner(right, y + 0.35), corner(x, y + 0.35)])}
+          fill="var(--plan-occlusion)"
+        />
+        {ends.map((end, side) => (
+          <polygon key={side} points={points(end)} fill="var(--plan-wall-end)" />
+        ))}
+        {caps.map((cap, side) => (
+          <polygon key={side} points={points(cap)} fill="var(--plan-wall-cap)" />
+        ))}
+        {[left, top, floor, ...ends, ...caps].map((face, faceIndex) => (
+          <polygon
+            key={faceIndex}
+            points={points(face)}
+            fill={`var(--plan-shade-${mood})`}
+            style={{ transition: "fill 240ms" }}
+          />
+        ))}
+        <g style={{ opacity: "var(--plan-glow)" }}>
+          {lamps.map((lamp) => {
+            if (!lamp.brightness) return null;
+            // The light reaches further the brighter it burns.
+            const reach = 1.5 + 2.5 * lamp.brightness;
+            const [cx, cy] = corner(lamp.x, lamp.y);
+            const wash = (distance: number) =>
+              Math.round(Math.min(1, Math.max(0.2, 1 - distance / (reach * 1.3))) * 100) / 100;
+            const onLeft = corner(x, lamp.y, walls.left.height * 0.45);
+            const onTop = corner(lamp.x, y, walls.top.height * 0.45);
+            const fill = `url(#${glowId(lamp)})`;
+            return (
+              <g key={lamp.entityId}>
+                <ellipse
+                  data-glow={lamp.entityId}
+                  data-surface="floor"
+                  cx={cx}
+                  cy={cy}
+                  rx={Math.round(reach * 40)}
+                  ry={Math.round(reach * 22.5)}
+                  fill={fill}
+                  clipPath={`url(#${clip("floor")})`}
+                />
+                <ellipse
+                  data-glow={lamp.entityId}
+                  data-surface="left"
+                  cx={onLeft[0]}
+                  cy={onLeft[1]}
+                  rx={Math.round(reach * 30)}
+                  ry={Math.round(walls.left.height * 1.3)}
+                  fill={fill}
+                  opacity={wash(lamp.x - x)}
+                  clipPath={`url(#${clip("left")})`}
+                />
+                <ellipse
+                  data-glow={lamp.entityId}
+                  data-surface="top"
+                  cx={onTop[0]}
+                  cy={onTop[1]}
+                  rx={Math.round(reach * 30)}
+                  ry={Math.round(walls.top.height * 1.3)}
+                  fill={fill}
+                  opacity={wash(lamp.y - y)}
+                  clipPath={`url(#${clip("top")})`}
+                />
+              </g>
+            );
+          })}
+        </g>
       </g>
       {(selected || tone) && (
         <polygon
@@ -755,7 +822,257 @@ function RoomScene({
           vectorEffect="non-scaling-stroke"
         />
       )}
+      <g className="pointer-events-none">
+        {openings.filter(({ wall }) => wall.back).map(art)}
+      </g>
       <Standing id={id} mood={mood} lamps={lamps} glowId={glowId} items={items} />
+      {/* A front edge has no wall, so what stands on it is nearer than the room. */}
+      <g className="pointer-events-none">
+        {openings.filter(({ wall }) => !wall.back).map(art)}
+      </g>
+    </g>
+  );
+}
+
+/**
+ * A point of an opening: `s` meters along its wall from its middle, `d` into
+ * the wall's thickness away from the room, `z` drawing units up.
+ */
+const openingPoint =
+  ({ x, y, axis }: FloorplanOpening) =>
+  (s: number, d: number, z = 0) =>
+    axis === "horizontal" ? isoPoint(x + s, y - d, z) : isoPoint(x - d, y + s, z);
+
+/** The piece of wall a door removes, as seen: its face and the cap above it. */
+function doorway({ opening, wall }: PlacedOpening) {
+  const at = openingPoint(opening);
+  const half = openingWidth(opening) / 2;
+  const { height, thickness } = wall;
+  return [
+    at(-half, 0),
+    at(half, 0),
+    at(half, 0, height),
+    at(half, thickness, height),
+    at(-half, thickness, height),
+    at(-half, 0, height),
+  ];
+}
+
+/**
+ * A door or a window in its wall. A door is a gap with a warm threshold and
+ * the one jamb that faces the viewer; a window is glass set back in the wall
+ * behind slim mullions. On an edge without a wall, each stands as a low frame.
+ */
+function OpeningArt({
+  id,
+  placed,
+  mood,
+  floorClip,
+  soft,
+}: {
+  id: string;
+  placed: PlacedOpening;
+  mood: Mood;
+  /** The room's floor, which catches a window's daylight. */
+  floorClip?: string;
+  soft?: string;
+}) {
+  const { opening, wall } = placed;
+  const at = openingPoint(opening);
+  const width = openingWidth(opening);
+  const half = width / 2;
+  const { height, thickness } = wall;
+  // The jamb faces the same way as the wall that runs across this one.
+  const jambFill =
+    opening.axis === "horizontal"
+      ? "var(--plan-wall-light)"
+      : "var(--plan-wall-dark)";
+  const shade = `var(--plan-shade-${mood})`;
+  const group = {
+    "data-opening": opening.id,
+    "data-kind": opening.kind,
+    "data-height": height,
+  };
+  const frameStroke = {
+    fill: "none",
+    stroke: "var(--plan-frame)",
+    strokeLinejoin: "round",
+    strokeLinecap: "round",
+  } as const;
+  if (opening.kind === "door") {
+    const threshold = [
+      at(-half, 0),
+      at(half, 0),
+      at(half, thickness),
+      at(-half, thickness),
+    ];
+    if (!wall.back) {
+      const mid = thickness / 2;
+      return (
+        <g {...group}>
+          <polygon points={points(threshold)} fill="var(--plan-threshold)" />
+          <polyline
+            points={points([
+              at(-half, mid),
+              at(-half, mid, height),
+              at(half, mid, height),
+              at(half, mid),
+            ])}
+            {...frameStroke}
+            strokeWidth="1.6"
+          />
+          <polygon points={points(threshold)} fill={shade} />
+        </g>
+      );
+    }
+    const jamb = [
+      at(-half, 0),
+      at(-half, thickness),
+      at(-half, thickness, height),
+      at(-half, 0, height),
+    ];
+    return (
+      <g {...group}>
+        <clipPath id={id}>
+          <polygon points={points(doorway(placed))} />
+        </clipPath>
+        <g clipPath={`url(#${id})`}>
+          <polygon points={points(threshold)} fill="var(--plan-threshold)" />
+          {/* The wall's own shadow lies across the sill it left. */}
+          <polygon points={points(threshold)} fill="var(--plan-occlusion)" />
+          <polygon points={points(jamb)} fill={jambFill} />
+          <polygon points={points(jamb)} fill="var(--plan-occlusion)" />
+          <polygon points={points(threshold)} fill={shade} />
+          <polygon points={points(jamb)} fill={shade} />
+        </g>
+        {[-half, half].map((s) => (
+          <line
+            key={s}
+            x1={at(s, 0)[0]}
+            y1={at(s, 0)[1]}
+            x2={at(s, 0, height)[0]}
+            y2={at(s, 0, height)[1]}
+            stroke="var(--plan-wall-end)"
+            strokeWidth="0.7"
+            strokeLinecap="round"
+          />
+        ))}
+      </g>
+    );
+  }
+  // On a wall the glass starts above a sill and stops under the cap.
+  const sill = wall.back ? Math.round(height * 0.22) : 0;
+  const head = wall.back ? Math.round(height * 0.86) : height;
+  const recess = wall.back ? Math.min(thickness * 0.6, 0.1) : thickness / 2;
+  const pane = (from: number, to: number, low = sill, high = head) => [
+    at(from, recess, low),
+    at(to, recess, low),
+    at(to, recess, high),
+    at(from, recess, high),
+  ];
+  const face = [
+    at(-half, 0, sill),
+    at(half, 0, sill),
+    at(half, 0, head),
+    at(-half, 0, head),
+  ];
+  const glass = pane(-half, half);
+  const [topX, topY] = at(0, recess, head);
+  const [bottomX, bottomY] = at(0, recess, sill);
+  const panes = Math.max(1, Math.round(width / 0.7));
+  const mullions = Array.from(
+    { length: panes - 1 },
+    (_, index) => -half + ((index + 1) * width) / panes,
+  );
+  const jamb = [
+    at(-half, 0, sill),
+    at(-half, recess, sill),
+    at(-half, recess, head),
+    at(-half, 0, head),
+  ];
+  return (
+    <g {...group}>
+      <defs>
+        <clipPath id={id}>
+          <polygon points={points(wall.back ? face : glass)} />
+        </clipPath>
+        <linearGradient
+          id={`${id}-glass`}
+          gradientUnits="userSpaceOnUse"
+          x1={topX}
+          y1={topY}
+          x2={bottomX}
+          y2={bottomY}
+        >
+          <stop offset="0" style={{ stopColor: "var(--plan-glass-top)" }} />
+          <stop offset="1" style={{ stopColor: "var(--plan-glass-bottom)" }} />
+        </linearGradient>
+      </defs>
+      {wall.back && floorClip && (
+        <polygon
+          data-daylight={opening.id}
+          points={points([
+            at(-half, 0),
+            at(half, 0),
+            at(half + 0.2, -1.1),
+            at(-half + 0.2, -1.1),
+          ])}
+          fill="var(--plan-daylight)"
+          filter={soft && `url(#${soft})`}
+          clipPath={`url(#${floorClip})`}
+        />
+      )}
+      <g clipPath={`url(#${id})`}>
+        <polygon
+          data-glass={opening.id}
+          points={points(glass)}
+          fill={`url(#${id}-glass)`}
+        />
+        <polygon
+          points={points([
+            at(-half * 0.55, recess, sill),
+            at(-half * 0.15, recess, sill),
+            at(half * 0.35, recess, head),
+            at(-half * 0.05, recess, head),
+          ])}
+          fill="#fff"
+          style={{ opacity: "var(--plan-glass-shine)" }}
+        />
+        {mullions.map((s) => (
+          <line
+            key={s}
+            data-mullion
+            x1={at(s, recess, sill)[0]}
+            y1={at(s, recess, sill)[1]}
+            x2={at(s, recess, head)[0]}
+            y2={at(s, recess, head)[1]}
+            {...frameStroke}
+            strokeWidth="0.7"
+          />
+        ))}
+        <polygon points={points(glass)} {...frameStroke} strokeWidth="1.1" />
+        {wall.back && (
+          <>
+            <polygon
+              points={points([
+                at(-half, 0, sill),
+                at(half, 0, sill),
+                at(half, recess, sill),
+                at(-half, recess, sill),
+              ])}
+              fill="var(--plan-wall-cap)"
+            />
+            <polygon points={points(jamb)} fill={jambFill} />
+            <polygon points={points(jamb)} fill="var(--plan-occlusion)" />
+          </>
+        )}
+      </g>
+      <polygon
+        points={points(wall.back ? face : glass)}
+        {...frameStroke}
+        strokeWidth="0.9"
+      />
+      <polygon points={points(wall.back ? face : glass)} fill={shade} />
     </g>
   );
 }

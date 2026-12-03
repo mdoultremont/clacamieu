@@ -12,7 +12,10 @@ import type {
   FloorplanFloor,
   FloorplanItem,
   FloorplanItemKind,
+  FloorplanOpening,
+  FloorplanOpeningKind,
   FloorplanRoom,
+  FloorplanWallAxis,
   HassEntity,
   HassLike,
   ServiceAction,
@@ -40,6 +43,27 @@ export const maxItemSide = 20;
 
 export function clampItemSide(value: number): number {
   return Math.min(maxItemSide, Math.max(minItemSide, value));
+}
+
+export const minOpeningWidth = 0.4;
+export const maxOpeningWidth = 10;
+
+export function clampOpeningWidth(value: number): number {
+  return Math.min(maxOpeningWidth, Math.max(minOpeningWidth, value));
+}
+
+const openingWidths: Record<FloorplanOpeningKind, number> = {
+  door: 0.8,
+  window: 1.4,
+};
+
+/** The width in meters a door or a window has until the admin sets one. */
+export function openingDefaultWidth(kind: FloorplanOpeningKind): number {
+  return openingWidths[kind];
+}
+
+export function openingWidth(opening: FloorplanOpening): number {
+  return opening.width ?? openingWidths[opening.kind];
 }
 
 export interface ItemSize {
@@ -118,7 +142,7 @@ export interface FloorBounds {
 }
 
 /**
- * The frame that shows a whole floor: its rooms, markers and furniture plus
+ * The frame that shows a whole floor: its rooms, markers, furniture and openings plus
  * `padding` meters, widened to whole meters so the grid lines up with its edges.
  */
 export function floorBounds(floor: FloorplanFloor, padding = 1): FloorBounds {
@@ -126,11 +150,13 @@ export function floorBounds(floor: FloorplanFloor, padding = 1): FloorBounds {
     ...floor.rooms.flatMap((room) => [room.x, room.x + room.width]),
     ...floor.markers.map((marker) => marker.x),
     ...(floor.items ?? []).map((item) => item.x),
+    ...(floor.openings ?? []).map((opening) => opening.x),
   ];
   const ys = [
     ...floor.rooms.flatMap((room) => [room.y, room.y + room.height]),
     ...floor.markers.map((marker) => marker.y),
     ...(floor.items ?? []).map((item) => item.y),
+    ...(floor.openings ?? []).map((opening) => opening.y),
   ];
   if (!xs.length)
     return { minX: 0, minY: 0, maxX: 10, maxY: 8, width: 10, height: 8 };
@@ -211,6 +237,136 @@ export function backWalls(rooms: readonly Rect[], room: Rect) {
       ? partitionWall
       : exteriorWall,
   };
+}
+
+/** The low frame an opening gets on an edge that has no back wall. */
+export const openEdge = { height: 12, thickness: 0.08 };
+
+export interface OpeningWall<T> {
+  /** The room whose edge holds the opening; null when it stands alone. */
+  room: T | null;
+  /** Whether that edge is one of the room's two back walls. */
+  back: boolean;
+  height: number;
+  thickness: number;
+}
+
+/**
+ * The wall an opening is set in: a back wall of the room whose top or left
+ * edge it sits on, tall outside and low between rooms. On a front edge, or
+ * away from every room, it gets a low frame of its own.
+ */
+export function openingWall<T extends Rect>(
+  rooms: readonly T[],
+  opening: Pick<FloorplanOpening, "x" | "y" | "axis">,
+): OpeningWall<T> {
+  const flat = opening.axis === "horizontal";
+  const line = flat ? opening.y : opening.x;
+  const along = flat ? opening.x : opening.y;
+  const on = (room: T, far: boolean) => {
+    const start = flat ? room.x : room.y;
+    const depth = flat ? room.height : room.width;
+    const edge = (flat ? room.y : room.x) + (far ? depth : 0);
+    return (
+      Math.abs(edge - line) < 0.05 &&
+      along >= start - 0.05 &&
+      along <= start + (flat ? room.width : room.height) + 0.05
+    );
+  };
+  // The last drawn room wins, as in `roomAt`.
+  const last = (far: boolean) =>
+    [...rooms].reverse().find((room) => on(room, far));
+  const back = last(false);
+  if (back)
+    return {
+      room: back,
+      back: true,
+      ...backWalls(rooms, back)[flat ? "top" : "left"],
+    };
+  return {
+    room: last(true) ?? null,
+    back: false,
+    ...openEdge,
+  };
+}
+
+export type RoomCorner = "nw" | "ne" | "sw" | "se";
+
+/** One side of a resize: `moved` says whether the dragged corner is at its start. */
+function resizeSide(start: number, size: number, delta: number, moved: boolean) {
+  if (!moved) return { start, size: clampDimension(snapMeters(size + delta)) };
+  const end = start + size;
+  const round = (value: number) => Math.round(value * 1000) / 1000;
+  const next = round(
+    clampCoordinate(end - clampDimension(snapMeters(size - delta))),
+  );
+  return { start: next, size: round(end - next) };
+}
+
+/**
+ * A room dragged by one corner, `dx` and `dy` meters from where it was. The
+ * opposite corner stays in place and each side changes in steps of 20 cm.
+ */
+export function resizeRoomFromCorner(
+  room: Rect,
+  corner: RoomCorner,
+  dx: number,
+  dy: number,
+): Rect {
+  const across = resizeSide(room.x, room.width, dx, corner.endsWith("w"));
+  const down = resizeSide(room.y, room.height, dy, corner.startsWith("n"));
+  return {
+    x: across.start,
+    y: down.start,
+    width: across.size,
+    height: down.size,
+  };
+}
+
+/** How near a wall an opening must be dropped to land on it, in meters. */
+export const wallSnapDistance = 0.6;
+
+/**
+ * Where a door or a window dropped at a point belongs: on the nearest wall of
+ * any room within reach, turned along it. Away from every wall it keeps its
+ * orientation and lands on the grid.
+ */
+export function snapOpeningToWall(
+  rooms: readonly Rect[],
+  x: number,
+  y: number,
+  fallbackAxis: FloorplanWallAxis,
+): { x: number; y: number; axis: FloorplanWallAxis } {
+  const within = (value: number, start: number, size: number) =>
+    Math.min(start + size, Math.max(start, value));
+  let best: { x: number; y: number; axis: FloorplanWallAxis } | null = null;
+  let nearest = wallSnapDistance;
+  for (const room of rooms) {
+    const px = within(x, room.x, room.width);
+    const py = within(y, room.y, room.height);
+    const walls = [
+      { axis: "horizontal", x: px, y: room.y },
+      { axis: "horizontal", x: px, y: room.y + room.height },
+      { axis: "vertical", x: room.x, y: py },
+      { axis: "vertical", x: room.x + room.width, y: py },
+    ] as const;
+    for (const wall of walls) {
+      const distance = Math.hypot(x - wall.x, y - wall.y);
+      // A small margin keeps float noise from choosing between equal walls.
+      if (distance > nearest || (best && distance > nearest - 1e-9)) continue;
+      nearest = distance;
+      best = wall;
+    }
+  }
+  if (!best)
+    return {
+      x: clampCoordinate(snapMeters(x)),
+      y: clampCoordinate(snapMeters(y)),
+      axis: fallbackAxis,
+    };
+  return best.axis === "horizontal"
+    ? { x: clampCoordinate(snapMeters(best.x)), y: best.y, axis: best.axis }
+    : { x: best.x, y: clampCoordinate(snapMeters(best.y)), axis: best.axis };
 }
 
 export function formatMeters(value: number, language: string): string {
@@ -350,7 +506,7 @@ export function normalizeFloorplan(
     ? pruneMissingFloorplanAreas(floorplan, areas)
     : floorplan;
   return {
-    floors: cleaned.floors.map(({ items, ...floor }, index) => ({
+    floors: cleaned.floors.map(({ items, openings, ...floor }, index) => ({
       ...floor,
       name: floor.name.trim().slice(0, 100) || t.floorplanNewFloor(index + 1),
       rooms: floor.rooms.map(({ label, ...room }) => {
@@ -379,6 +535,14 @@ export function normalizeFloorplan(
           ...(width !== undefined && { width: clampItemSide(width) }),
           ...(depth !== undefined && { depth: clampItemSide(depth) }),
           ...(rotation && { rotation }),
+        })),
+      }),
+      ...(openings?.length && {
+        openings: openings.map(({ width, ...opening }) => ({
+          ...opening,
+          x: clampCoordinate(opening.x),
+          y: clampCoordinate(opening.y),
+          ...(width !== undefined && { width: clampOpeningWidth(width) }),
         })),
       }),
     })),
@@ -550,6 +714,7 @@ export interface FloorplanFloorView {
   rooms: FloorplanRoomView[];
   markers: FloorplanMarkerView[];
   items: FloorplanItem[];
+  openings: FloorplanOpening[];
 }
 
 export interface FloorplanView {
@@ -762,6 +927,7 @@ export function buildFloorplanView(
         marker(entity_id, x, y),
       ),
       items: floor.items ?? [],
+      openings: floor.openings ?? [],
     })) ?? [],
   };
 }

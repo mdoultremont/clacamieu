@@ -46,5 +46,5 @@ The Maison page for weather forecasts, outdoor climate sensors, and watering val
 Its French name is Jardin.
 
 **Floor plan**
-The Maison page that shows an interactive multi-layer plan of the home's floors, rooms, lights, climate readings, and security openings. Admins draw and edit floors, room dimensions in meters, and entity markers directly inside Maison.
+The Maison page that shows an interactive multi-layer plan of the home's floors, rooms, lights, climate readings, and security openings. Admins draw and edit floors, room dimensions in meters, and entity markers directly inside Maison. An opening on the plan is a door or a window an admin places on a wall, apart from the security sensors that report one as open.
 Its French name is Plan.

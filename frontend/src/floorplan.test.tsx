@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Floorplan } from "./components/floorplan";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
+import { PortalContainerContext } from "./portal-container";
 import {
   floorplanItemKinds,
   floorplanRotations,
@@ -21,7 +22,9 @@ vi.mock("./index.css?inline", () => ({ default: "" }));
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
+// Holds the page and, after it, the element the drawers mount in.
 let container: HTMLDivElement;
+let portal: HTMLDivElement;
 const panels: ClacamieuPanel[] = [];
 afterEach(async () => {
   await act(async () => {
@@ -149,22 +152,27 @@ async function mount(
   const onAction = vi.fn().mockResolvedValue(true);
   const onSave = vi.fn().mockResolvedValue(undefined);
   container = document.createElement("div");
+  const page = document.createElement("div");
+  portal = document.createElement("div");
+  container.append(page, portal);
   document.body.append(container);
-  root = createRoot(container);
+  root = createRoot(page);
   const render = (next: Partial<Parameters<typeof Floorplan>[0]> = {}) =>
     act(async () =>
       root!.render(
-        <Floorplan
-          hass={fixture()}
-          config={withPlan()}
-          controllers={new Set()}
-          busy={false}
-          error={null}
-          onAction={onAction}
-          onSave={onSave}
-          {...props}
-          {...next}
-        />,
+        <PortalContainerContext value={portal}>
+          <Floorplan
+            hass={fixture()}
+            config={withPlan()}
+            controllers={new Set()}
+            busy={false}
+            error={null}
+            onAction={onAction}
+            onSave={onSave}
+            {...props}
+            {...next}
+          />
+        </PortalContainerContext>,
       ),
     );
   await render();
@@ -233,6 +241,12 @@ async function drag(element: Element, dx: number, dy: number) {
   await fire("pointermove", 300 + dx / 2, 300 + dy / 2);
   await fire("pointermove", 300 + dx, 300 + dy);
   await fire("pointerup", 300 + dx, 300 + dy);
+  // A browser follows a pointer gesture on one element with a click.
+  await act(async () => {
+    element.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+    );
+  });
 }
 const savedFloor = (onSave: ReturnType<typeof vi.fn>, index = 0) =>
   (onSave.mock.calls[0][0] as FloorplanConfig).floors[index];
@@ -251,7 +265,9 @@ describe("the plan", () => {
     expect(container.textContent).not.toContain("An administrator");
     await click(button("Create floor plan"));
     expect(container.querySelector("h1")?.textContent).toBe("Edit floor plan");
-    expect(field("Floor name").value).toBe("Ground floor");
+    expect(container.querySelector("[data-floor-name]")?.textContent).toBe(
+      "Ground floor",
+    );
   });
   it("starts the first plan in French for a French user", async () => {
     await mount({
@@ -259,8 +275,12 @@ describe("the plan", () => {
       config: { home_cards: null, rooms: null },
     });
     await click(button("Créer le plan"));
-    expect(field("Nom de l'étage").value).toBe("Rez-de-chaussée");
+    expect(container.querySelector("[data-floor-name]")?.textContent).toBe(
+      "Rez-de-chaussée",
+    );
     expect(button("Enregistrer")).toBeDefined();
+    await click(button("Renommer ou supprimer cet étage"));
+    expect(field("Nom de l'étage").value).toBe("Rez-de-chaussée");
   });
   it("draws the floor as an isometric diorama with low partitions between rooms", async () => {
     await mount();
@@ -524,6 +544,63 @@ describe("the plan", () => {
     expect(item("small").getAttribute("width")).toBe("34");
     expect(item("large").getAttribute("width")).toBe("68");
   });
+  it("sets doors and windows into the walls they stand on", async () => {
+    const config = withPlan();
+    config.floorplan!.floors[0].openings = [
+      // The living room's outside wall, the partition, a front edge, and nowhere.
+      { id: "opening-1", kind: "window", x: 2, y: 0, axis: "horizontal" },
+      { id: "opening-2", kind: "door", x: 4, y: 1.6, axis: "vertical" },
+      { id: "opening-3", kind: "door", x: 2, y: 3, axis: "horizontal" },
+      { id: "opening-4", kind: "window", x: 9, y: 1, axis: "vertical", width: 2.8 },
+    ];
+    await mount({ config });
+    const svg = container.querySelector('svg[role="img"]')!;
+    const opening = (id: string) =>
+      svg.querySelector<SVGGElement>(`[data-opening="opening-${id}"]`)!;
+    expect(svg.querySelectorAll("[data-opening]")).toHaveLength(4);
+    expect(opening("1").dataset).toMatchObject({ kind: "window", height: "28" });
+    expect(opening("2").dataset).toMatchObject({ kind: "door", height: "15" });
+    expect(opening("3").dataset).toMatchObject({ kind: "door", height: "12" });
+    expect(opening("4").dataset).toMatchObject({ kind: "window", height: "12" });
+    // Each is drawn with the room whose wall holds it.
+    expect(opening("1").closest("[data-room]")?.getAttribute("data-room")).toBe(
+      "room-1",
+    );
+    expect(opening("2").closest("[data-room]")?.getAttribute("data-room")).toBe(
+      "room-2",
+    );
+    expect(opening("3").closest("[data-room]")?.getAttribute("data-room")).toBe(
+      "room-1",
+    );
+    expect(opening("4").closest("[data-room]")).toBeNull();
+    // The door on the partition is cut out of the pantry's wall, 0.8 m wide.
+    const cut = svg.querySelector('[data-door-cut="opening-2"]')!;
+    expect(cut.getAttribute("points")).toContain("93.8,97.8 67,112.8");
+    expect(cut.closest("mask")!.id).toBe(
+      svg
+        .querySelector('[data-room="room-2"] > g[mask]')!
+        .getAttribute("mask")!
+        .slice(5, -1),
+    );
+    expect(svg.querySelector('[data-room="room-1"] > g[mask]')).toBeNull();
+    expect(svg.querySelector('[data-door-cut="opening-3"]')).toBeNull();
+    // A 1.4 m window has two panes of glass, a 2.8 m one four.
+    expect(opening("1").querySelectorAll("[data-mullion]")).toHaveLength(1);
+    expect(opening("4").querySelectorAll("[data-mullion]")).toHaveLength(3);
+    const glass = opening("1").querySelector('[data-glass="opening-1"]')!;
+    expect(
+      svg.querySelector(`#${glass.getAttribute("fill")!.slice(5, -1)}`)!
+        .tagName,
+    ).toBe("linearGradient");
+    // Daylight falls on the floor under a window in a wall.
+    expect(svg.querySelector('[data-daylight="opening-1"]')).not.toBeNull();
+    expect(svg.querySelector('[data-daylight="opening-4"]')).toBeNull();
+  });
+  it("draws no openings on a plan saved without any", async () => {
+    await mount();
+    expect(container.querySelector("[data-opening]")).toBeNull();
+    expect(container.querySelector("mask")).toBeNull();
+  });
   it("boards the warm floors and softens the room labels", async () => {
     await mount();
     expect(container.querySelector("pattern rect")).not.toBeNull();
@@ -751,6 +828,26 @@ describe("the editor", () => {
   };
   const roomButton = (id: string) =>
     container.querySelector<HTMLButtonElement>(`[data-room="${id}"]`)!;
+  const sheet = () =>
+    portal.querySelector<HTMLElement>('[data-slot="drawer-content"]');
+  const sheetTitle = () =>
+    sheet()?.querySelector('[data-slot="drawer-title"]')?.textContent ?? null;
+  /** A button of the open drawer; the page has a Cancel of its own. */
+  const sheetButton = (text: string) =>
+    [...sheet()!.querySelectorAll("button")].find(
+      (element) => element.textContent?.trim() === text,
+    )!;
+  const tool = (name: "room" | "opening" | "item" | "entity") =>
+    container.querySelector<HTMLButtonElement>(`[data-tool="${name}"]`)!;
+  const handle = (room: string, corner: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `[data-resize="${room}-${corner}"]`,
+    )!;
+  /** Selects a room and closes its drawer, as before a resize. */
+  const pick = async (id: string) => {
+    await click(roomButton(id));
+    await click(sheetButton("Done"));
+  };
 
   it("draws a 1 m grid over a 0.2 m grid", async () => {
     await edit();
@@ -761,24 +858,64 @@ describe("the editor", () => {
     expect(minor.getAttribute("d")).toContain("M-1.8 -2V5");
     expect(container.textContent).toContain("4 × 3 m");
   });
-  it("selects a room on a tap and shows its measurements", async () => {
+  it("opens on the canvas and a toolbar, with no form under them", async () => {
     await edit();
-    expect(container.textContent).not.toContain("Selected room");
+    expect(sheet()).toBeNull();
+    expect(container.querySelector("input, select, label")).toBeNull();
+    expect(container.querySelector("h2")).toBeNull();
+    expect(container.querySelector("[data-resize]")).toBeNull();
+    const toolbar = container.querySelector('[role="toolbar"]')!;
+    expect(toolbar.getAttribute("aria-label")).toBe("Add to the plan");
+    expect(
+      [...toolbar.querySelectorAll("button")].map((element) => [
+        element.textContent,
+        element.getAttribute("aria-label"),
+      ]),
+    ).toEqual([
+      ["Room", "Add a room"],
+      ["Opening", "Add door or window"],
+      ["Furniture", "Add furniture or an object"],
+      ["Entity", "Place a light or an entity"],
+    ]);
+  });
+  it("opens a tapped room in a drawer and keeps it selected once closed", async () => {
+    await edit();
     await click(roomButton("room-1"));
+    expect(sheetTitle()).toBe("Selected room");
     expect(roomButton("room-1").getAttribute("aria-pressed")).toBe("true");
     expect(field("Width (m)").value).toBe("4");
     expect(field("Depth (m)").value).toBe("3");
     expect(field<HTMLSelectElement>("Home Assistant area").value).toBe(
       "living",
     );
-    expect(button("Resize Living room")).toBeDefined();
+    expect(field("Width (m)").closest("[data-vaul-no-drag]")).not.toBeNull();
+    await click(sheetButton("Done"));
+    expect(sheet()).toBeNull();
+    expect(roomButton("room-1").getAttribute("aria-pressed")).toBe("true");
+    expect(
+      [...container.querySelectorAll("[data-resize]")].map((element) =>
+        element.getAttribute("aria-label"),
+      ),
+    ).toEqual([
+      "Resize Living room from its top left corner",
+      "Resize Living room from its top right corner",
+      "Resize Living room from its bottom left corner",
+      "Resize Living room from its bottom right corner",
+    ]);
+  });
+  it("opens the drawer on a press that moves 5 px or less", async () => {
+    await edit();
+    await drag(roomButton("room-2"), 3, -4);
+    expect(sheetTitle()).toBe("Selected room");
+    expect(field("X (m)").value).toBe("4");
+    expect(field("Y (m)").value).toBe("0");
   });
   it("moves a dragged room on the 0.2 m grid and carries what stands in it", async () => {
     const { onSave } = await edit();
     await drag(roomButton("room-1"), 113, -260);
     expect(roomButton("room-1").getAttribute("aria-pressed")).toBe("true");
-    expect(field("X (m)").value).toBe("1.2");
-    expect(field("Y (m)").value).toBe("-2.6");
+    expect(sheet()).toBeNull();
+    expect(container.querySelectorAll("[data-resize]")).toHaveLength(4);
     await click(button("Save"));
     const floor = savedFloor(onSave);
     expect(floor.rooms[0]).toMatchObject({ x: 1.2, y: -2.6 });
@@ -812,12 +949,42 @@ describe("the editor", () => {
     await fire("pointerup", 1000);
     expect(viewBox()).toBe("-2 -2 21 7");
   });
-  it("resizes a room from its corner and shows the size as it changes", async () => {
+  it.each([
+    ["nw", { x: 1.2, y: -0.8, width: 2.8, height: 3.8 }, "2.8 × 3.8 m"],
+    ["ne", { x: 0, y: -0.8, width: 5.2, height: 3.8 }, "5.2 × 3.8 m"],
+    ["sw", { x: 1.2, y: 0, width: 2.8, height: 2.2 }, "2.8 × 2.2 m"],
+    ["se", { x: 0, y: 0, width: 5.2, height: 2.2 }, "5.2 × 2.2 m"],
+  ])(
+    "resizes a room from its %s corner and holds the opposite one",
+    async (corner, expected, size) => {
+      const { onSave } = await edit();
+      await pick("room-1");
+      await drag(handle("room-1", corner), 120, -80);
+      expect(sheet()).toBeNull();
+      expect(roomButton("room-1").textContent).toContain(size);
+      expect(container.querySelectorAll("[data-resize]")).toHaveLength(4);
+      await click(button("Save"));
+      expect(savedFloor(onSave).rooms[0]).toMatchObject(expected);
+      expect(savedFloor(onSave).rooms[1]).toEqual(plan().floors[0].rooms[1]);
+    },
+  );
+  it("stops a resized room at its smallest side, and shows which way each handle drags", async () => {
     const { onSave } = await edit();
-    await click(roomButton("room-2"));
-    await drag(button("Resize Pantry"), 160, -400);
+    await pick("room-2");
+    await drag(handle("room-2", "se"), 160, -400);
     expect(roomButton("room-2").textContent).toContain("4.6 × 0.5 m");
-    expect(field("Width (m)").value).toBe("4.6");
+    await click(handle("room-2", "nw"));
+    expect(sheet()).toBeNull();
+    for (const [corner, cursor] of [
+      ["nw", "cursor-nwse-resize"],
+      ["se", "cursor-nwse-resize"],
+      ["ne", "cursor-nesw-resize"],
+      ["sw", "cursor-nesw-resize"],
+    ]) {
+      const classes = handle("room-2", corner).className;
+      expect(classes).toContain(cursor);
+      expect(classes).toContain("focus-visible:ring-2 focus-visible:ring-ring");
+    }
     await click(button("Save"));
     expect(savedFloor(onSave).rooms[1]).toMatchObject({
       x: 4,
@@ -826,14 +993,18 @@ describe("the editor", () => {
       height: 0.5,
     });
   });
-  it("moves a dragged marker on the 0.2 m grid and shows where it is", async () => {
+  it("moves a dragged marker on the 0.2 m grid, and removes it from its drawer", async () => {
     const { onSave } = await edit();
     const marker = container.querySelector('[data-marker="light.lamp"]')!;
     await drag(marker, 127, 44);
     expect(marker.getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("Selected entity");
-    expect(container.textContent).toContain("X 2.2 m · Y 1.4 m");
-    await click(button("Remove from plan"));
+    expect(sheet()).toBeNull();
+    await click(marker);
+    expect(sheetTitle()).toBe("Selected entity");
+    expect(sheet()!.textContent).toContain("Lamp");
+    expect(sheet()!.textContent).toContain("X 2.2 m · Y 1.4 m");
+    await click(sheetButton("Remove from plan"));
+    expect(sheet()).toBeNull();
     expect(container.querySelector('[data-marker="light.lamp"]')).toBeNull();
     await click(button("Save"));
     expect(
@@ -862,12 +1033,14 @@ describe("the editor", () => {
       { id: "item-2", kind: "bed", x: 5.5, y: 1.5, flip: true },
     ]);
   });
-  it("moves a dragged item on the 0.2 m grid and shows where it is", async () => {
+  it("moves a dragged item on the 0.2 m grid without opening its drawer", async () => {
     const { onSave } = await edit({ config: furnished() });
     await drag(itemButton("item-1"), 127, 44);
     expect(itemButton("item-1").getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("Selected object");
-    expect(container.textContent).toContain("X 3.2 m · Y 2 m");
+    expect(sheet()).toBeNull();
+    await click(itemButton("item-1"));
+    expect(sheetTitle()).toBe("Selected object");
+    expect(sheet()!.textContent).toContain("X 3.2 m · Y 2 m");
     await click(button("Save"));
     expect(savedFloor(onSave).items![0]).toEqual({
       id: "item-1",
@@ -886,9 +1059,9 @@ describe("the editor", () => {
     await click(itemButton("item-2"));
     await click(button("Flip"));
     expect(button("Flip").getAttribute("aria-pressed")).toBe("false");
-    await click(button("Remove"));
+    await click(sheetButton("Remove"));
     expect(itemButton("item-2")).toBeNull();
-    expect(container.textContent).not.toContain("Selected object");
+    expect(sheet()).toBeNull();
     await click(button("Save"));
     expect(savedFloor(onSave).items).toEqual([
       { id: "item-1", kind: "sofa", x: 2, y: 1.5, flip: true },
@@ -926,10 +1099,10 @@ describe("the editor", () => {
     const angle = () => container.querySelector("[data-rotation]")!.textContent;
     const height = () => Number.parseFloat(itemButton("item-1").style.height);
     expect(angle()).toBe("0°");
-    expect(container.textContent).toContain("2.2 × 1 m");
+    expect(sheet()!.textContent).toContain("2.2 × 1 m");
     await click(button("Rotate 90°"));
     expect(angle()).toBe("90°");
-    expect(container.textContent).toContain("1 × 2.2 m");
+    expect(sheet()!.textContent).toContain("1 × 2.2 m");
     expect(height()).toBeCloseTo((2.2 / 7) * 100);
     await click(button("Rotate 90°"));
     await click(button("Rotate 90°"));
@@ -992,16 +1165,11 @@ describe("the editor", () => {
       { id: "item-1", kind: "monstera", x: 2, y: 1.5, width: 0.8, depth: 0.8 },
     ]);
   });
-  it("adds furniture in the middle of the selected room, or of the floor", async () => {
+  it("adds furniture from the toolbar, in the middle of the selected room or of the floor", async () => {
     const { onSave } = await edit();
-    const add = () =>
-      [...container.querySelectorAll("section")]
-        .find(
-          (section) =>
-            section.querySelector("h2")?.textContent ===
-            "Add furniture or an object",
-        )!;
-    const kinds = () => add().querySelector("select")!;
+    const kinds = () => field<HTMLSelectElement>("Object");
+    await click(tool("item"));
+    expect(sheetTitle()).toBe("Add furniture or an object");
     expect(
       [...kinds().querySelectorAll("option")].map((option) => option.textContent),
     ).toEqual([
@@ -1016,21 +1184,18 @@ describe("the editor", () => {
       "Pilea",
       "Rug",
     ]);
-    const place = () =>
-      click(
-        [...add().querySelectorAll("button")].find(
-          (element) => element.textContent?.trim() === "Add",
-        )!,
-      );
-    await place();
+    await click(sheetButton("Add"));
+    // The drawer closes on the new piece, selected and ready to drag.
+    expect(sheet()).toBeNull();
     expect(itemButton("item-1").getAttribute("aria-pressed")).toBe("true");
-    expect(container.textContent).toContain("X 3.6 m · Y 1.6 m");
-    await click(roomButton("room-2"));
+    await pick("room-2");
+    await click(tool("item"));
     await type(kinds(), "monstera");
-    await place();
+    await click(sheetButton("Add"));
     // The next one lands in the room the last one stands in.
+    await click(tool("item"));
     await type(kinds(), "rug");
-    await place();
+    await click(sheetButton("Add"));
     await click(button("Save"));
     expect(savedFloor(onSave).items).toEqual([
       { id: "item-1", kind: "sofa", x: 3.6, y: 1.6 },
@@ -1038,17 +1203,30 @@ describe("the editor", () => {
       { id: "item-3", kind: "rug", x: 5.6, y: 1.6 },
     ]);
   });
+  it("leaves the plan alone when an add drawer is cancelled", async () => {
+    const { onSave } = await edit();
+    for (const name of ["room", "opening", "item", "entity"] as const) {
+      await click(tool(name));
+      expect(sheet()).not.toBeNull();
+      await click(sheetButton("Cancel"));
+      expect(sheet()).toBeNull();
+    }
+    await click(button("Save"));
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan());
+  });
   it("names furniture in French for a French user", async () => {
     await mount({ hass: fixture(true, "fr"), config: furnished() });
     await click(button("Modifier le plan"));
     await click(itemButton("item-1"));
     expect(itemButton("item-1").getAttribute("aria-label")).toBe("Canapé");
-    expect(container.textContent).toContain("Objet sélectionné");
+    expect(sheetTitle()).toBe("Objet sélectionné");
     expect(button("Inverser")).toBeDefined();
     expect(button("Pivoter de 90°")).toBeDefined();
-    expect(container.textContent).toContain("Canapé d'angle");
-    expect(container.textContent).toContain("Ajouter un meuble ou un objet");
-    expect(container.textContent).toContain("Îlot de cuisine");
+    expect(sheetButton("Terminé")).toBeDefined();
+    await click(tool("item"));
+    expect(sheetTitle()).toBe("Ajouter un meuble ou un objet");
+    expect(sheet()!.textContent).toContain("Canapé d'angle");
+    expect(sheet()!.textContent).toContain("Îlot de cuisine");
   });
   it("edits a selected room's size, position, area, and name", async () => {
     const { onSave } = await edit();
@@ -1058,6 +1236,10 @@ describe("the editor", () => {
     await type(field("X (m)"), "-300");
     await type(field("Y (m)"), "");
     await type(field<HTMLSelectElement>("Home Assistant area"), "office");
+    await type(field("Name"), "");
+    // Each edit is on the plan before the drawer closes.
+    expect(roomButton("room-2").textContent).toContain("Office");
+    expect(roomButton("room-2").textContent).toContain("50 × 2.6 m");
     await type(field("Name"), " ");
     await click(button("Save"));
     expect(savedFloor(onSave).rooms[1]).toEqual({
@@ -1086,39 +1268,33 @@ describe("the editor", () => {
   it("deletes the selected room", async () => {
     const { onSave } = await edit();
     await click(roomButton("room-1"));
-    await click(button("Delete room"));
+    await click(sheetButton("Delete room"));
     expect(roomButton("room-1")).toBeNull();
-    expect(container.textContent).not.toContain("Selected room");
+    expect(sheet()).toBeNull();
     await click(button("Save"));
     expect(savedFloor(onSave).rooms.map((room) => room.id)).toEqual(["room-2"]);
   });
   it("adds a room for the next unplaced area beside the others", async () => {
     const { onSave } = await edit();
-    const area = () => {
-      const panel = [...container.querySelectorAll("section")].find(
-        (section) => section.querySelector("h2")?.textContent === "Add a room",
-      )!;
-      return panel.querySelector("select")!;
-    };
+    const area = () => field<HTMLSelectElement>("Home Assistant area");
+    await click(tool("room"));
+    expect(sheetTitle()).toBe("Add a room");
     expect(area().value).toBe("office");
-    const panel = area().closest("section")!;
-    const [width, depth] = panel.querySelectorAll<HTMLInputElement>(
-      'input[type="number"]',
-    );
-    await type(width, "2.6");
-    await type(depth, "0.1");
-    await click(button("Add"));
+    await type(field("Width (m)"), "2.6");
+    await type(field("Depth (m)"), "0.1");
+    await click(sheetButton("Add"));
+    expect(sheet()).toBeNull();
     expect(roomButton("room-3").getAttribute("aria-pressed")).toBe("true");
     expect(roomButton("room-3").textContent).toContain("Office");
-    expect(area().value).toBe("");
-    await type(area(), "");
-    await type(
-      area().closest("section")!.querySelector<HTMLInputElement>(
-        'input:not([type="number"])',
-      )!,
-      " Hall ",
+    expect(container.querySelectorAll('[data-resize^="room-3-"]')).toHaveLength(
+      4,
     );
-    await click(button("Add"));
+    await click(tool("room"));
+    expect(area().value).toBe("");
+    await type(field("Name"), " Hall ");
+    await type(field("Width (m)"), "2.6");
+    await type(field("Depth (m)"), "0.1");
+    await click(sheetButton("Add"));
     await click(button("Save"));
     expect(savedFloor(onSave).rooms.slice(2)).toEqual([
       { id: "room-3", area_id: "office", x: 7, y: 0, width: 2.6, height: 0.5 },
@@ -1130,6 +1306,8 @@ describe("the editor", () => {
     const picker = () => field<HTMLSelectElement>("Entity");
     const options = () =>
       [...picker().querySelectorAll("option")].map((option) => option.value);
+    await click(tool("entity"));
+    expect(sheetTitle()).toBe("Place a light or an entity");
     // Without a room, every entity the floor does not show yet.
     expect(options()).toEqual([
       "light.hood",
@@ -1140,18 +1318,21 @@ describe("the editor", () => {
     expect(
       [...picker().querySelectorAll("optgroup")].map((group) => group.label),
     ).toEqual(["Lights", "Motion", "Climate"]);
-    await click(roomButton("room-1"));
+    await click(sheetButton("Cancel"));
+    await pick("room-1");
+    await click(tool("entity"));
     expect(options()).toEqual(["sensor.co2"]);
-    await click(container.querySelector('[role="switch"]')!);
+    await click(sheet()!.querySelector('[role="switch"]')!);
     expect(options()).toHaveLength(4);
     await type(picker(), "light.hood");
-    await click(button("Place"));
-    expect(
-      container
-        .querySelector('[data-marker="light.hood"]')
-        ?.getAttribute("aria-pressed"),
-    ).toBe("true");
-    expect(container.textContent).toContain("X 2 m · Y 1.6 m");
+    await click(sheetButton("Place"));
+    expect(sheet()).toBeNull();
+    const placed = container.querySelector('[data-marker="light.hood"]')!;
+    expect(placed.getAttribute("aria-pressed")).toBe("true");
+    await click(placed);
+    expect(sheet()!.textContent).toContain("X 2 m · Y 1.6 m");
+    await click(tool("entity"));
+    await click(sheet()!.querySelector('[role="switch"]')!);
     expect(options()).not.toContain("light.hood");
     await click(button("Save"));
     expect(savedFloor(onSave).markers.at(-1)).toEqual({
@@ -1162,24 +1343,37 @@ describe("the editor", () => {
   });
   it("says so when nothing is left to place", async () => {
     await edit();
-    await click(roomButton("room-2"));
-    expect(container.querySelector('[role="switch"]')).toBeNull();
+    await pick("room-2");
+    await click(tool("entity"));
+    expect(sheet()!.querySelector('[role="switch"]')).toBeNull();
+    await click(sheetButton("Cancel"));
     await click(button("Upstairs"));
-    await click(roomButton("room-1"));
-    await type(field<HTMLSelectElement>("Entity"), "light.hood");
-    for (let count = 0; count < 4; count += 1) await click(button("Place"));
-    expect(container.textContent).toContain("Nothing left to place here.");
+    await pick("room-1");
+    for (let count = 0; count < 4; count += 1) {
+      await click(tool("entity"));
+      await click(sheetButton("Place"));
+    }
+    await click(tool("entity"));
+    expect(sheet()!.textContent).toContain("Nothing left to place here.");
+    expect(sheetButton("Place").disabled).toBe(true);
   });
-  it("renames, adds, and deletes floors", async () => {
+  it("renames, adds, and deletes floors from the floor drawer", async () => {
     const { onSave } = await edit();
+    await click(button("Rename or delete this floor"));
+    expect(sheetTitle()).toBe("Floor");
     await type(field("Floor name"), "Rez");
     expect(button("Rez")).toBeDefined();
+    await click(sheetButton("Done"));
     await click(button("Add a floor"));
+    // The new floor opens on its name.
     expect(field("Floor name").value).toBe("Floor 3");
     expect(container.querySelector("[data-room]")).toBeNull();
     await type(field("Floor name"), "  ");
+    await click(sheetButton("Done"));
     await click(button("Upstairs"));
-    await click(button("Delete this floor"));
+    await click(button("Rename or delete this floor"));
+    await click(sheetButton("Delete this floor"));
+    expect(sheet()).toBeNull();
     expect(button("Upstairs")).toBeUndefined();
     await click(button("Save"));
     expect(
@@ -1195,13 +1389,197 @@ describe("the editor", () => {
     const single = withPlan();
     single.floorplan!.floors.pop();
     await edit({ config: single });
-    expect(button("Delete this floor")).toBeUndefined();
     expect(container.querySelector('[aria-label="Floors"]')).toBeNull();
+    expect(container.querySelector("[data-floor-name]")?.textContent).toBe(
+      "Ground",
+    );
+    await click(button("Rename or delete this floor"));
+    expect(field("Floor name").value).toBe("Ground");
+    expect(button("Delete this floor")).toBeUndefined();
+  });
+
+  const opened = () => {
+    const config = withPlan();
+    config.floorplan!.floors[0].openings = [
+      { id: "opening-1", kind: "door", x: 4, y: 1.6, axis: "vertical" },
+      { id: "opening-2", kind: "window", x: 2, y: 0, axis: "horizontal" },
+    ];
+    return config;
+  };
+  const openingButton = (id: string) =>
+    container.querySelector<HTMLButtonElement>(`[data-opening="${id}"]`)!;
+  const bar = (id: string) =>
+    container.querySelector<SVGGElement>(`[data-opening-bar="${id}"]`)!;
+
+  it("draws doors and windows as bars along their walls, sized in meters", async () => {
+    await edit({ config: opened() });
+    expect(openingButton("opening-1").getAttribute("aria-label")).toBe("Door");
+    expect(openingButton("opening-2").getAttribute("aria-label")).toBe("Window");
+    expect(bar("opening-1").dataset).toMatchObject({
+      kind: "door",
+      axis: "vertical",
+    });
+    // A 0.8 m door on the wall at x = 4, with the sweep of its leaf.
+    const leaf = bar("opening-1").querySelector("line:last-of-type")!;
+    const ends = ["x1", "y1", "x2", "y2"].map((name) =>
+      Number(leaf.getAttribute(name)),
+    );
+    [4, 1.2, 4, 2].forEach((value, index) =>
+      expect(ends[index]).toBeCloseTo(value),
+    );
+    expect(bar("opening-1").querySelector("path")!.getAttribute("d")).toContain(
+      "A0.8 0.8",
+    );
+    // A 1.4 m window on the wall at y = 0, as a glazed double line.
+    const pane = bar("opening-2").querySelector("rect")!;
+    expect(bar("opening-2").dataset).toMatchObject({
+      kind: "window",
+      axis: "horizontal",
+    });
+    expect(Number(pane.getAttribute("x"))).toBeCloseTo(1.3);
+    expect(Number(pane.getAttribute("width"))).toBeCloseTo(1.4);
+    expect(bar("opening-2").querySelectorAll("line")).toHaveLength(1);
+    // The frame shows 11 by 7 m.
+    expect(
+      Number.parseFloat(openingButton("opening-2").style.width),
+    ).toBeCloseTo((1.4 / 11) * 100);
+    expect(
+      Number.parseFloat(openingButton("opening-1").style.height),
+    ).toBeCloseTo((0.8 / 7) * 100);
+  });
+  it("edits a tapped opening's type, width, and wall in its drawer", async () => {
+    const { onSave } = await edit({ config: opened() });
+    await click(openingButton("opening-1"));
+    expect(sheetTitle()).toBe("Selected opening");
+    expect(openingButton("opening-1").getAttribute("aria-pressed")).toBe("true");
+    expect(sheet()!.textContent).toContain("X 4 m · Y 1.6 m");
+    const width = field("Opening width (m)");
+    expect(width.value).toBe("0.8");
+    expect([width.min, width.max, width.step]).toEqual(["0.4", "10", "0.2"]);
+    expect(
+      [
+        ...field<HTMLSelectElement>("Wall orientation").querySelectorAll(
+          "option",
+        ),
+      ].map((option) => option.textContent),
+    ).toEqual(["Horizontal", "Vertical"]);
+    await click(sheetButton("Window"));
+    expect(bar("opening-1").dataset.kind).toBe("window");
+    // A window is 1.4 m wide until a width is set.
+    expect(field("Opening width (m)").value).toBe("1.4");
+    await type(field("Opening width (m)"), "25");
+    await type(field<HTMLSelectElement>("Wall orientation"), "horizontal");
+    expect(bar("opening-1").dataset.axis).toBe("horizontal");
+    await click(sheetButton("Done"));
+    await click(openingButton("opening-2"));
+    await type(field("Opening width (m)"), "0.1");
+    await click(button("Save"));
+    expect(savedFloor(onSave).openings).toEqual([
+      {
+        id: "opening-1",
+        kind: "window",
+        x: 4,
+        y: 1.6,
+        axis: "horizontal",
+        width: 10,
+      },
+      {
+        id: "opening-2",
+        kind: "window",
+        x: 2,
+        y: 0,
+        axis: "horizontal",
+        width: 0.4,
+      },
+    ]);
+  });
+  it("removes an opening from its drawer", async () => {
+    const { onSave } = await edit({ config: opened() });
+    await click(openingButton("opening-2"));
+    await click(sheetButton("Remove"));
+    expect(sheet()).toBeNull();
+    expect(openingButton("opening-2")).toBeNull();
+    await click(button("Save"));
+    expect(savedFloor(onSave).openings).toEqual([
+      { id: "opening-1", kind: "door", x: 4, y: 1.6, axis: "vertical" },
+    ]);
+  });
+  it("snaps a dragged opening onto the nearest wall and turns it along it", async () => {
+    const { onSave } = await edit({ config: opened() });
+    // From the partition at x = 4 to 0.2 m under the top wall.
+    await drag(openingButton("opening-1"), -210, -140);
+    expect(sheet()).toBeNull();
+    expect(openingButton("opening-1").getAttribute("aria-pressed")).toBe("true");
+    expect(bar("opening-1").dataset.axis).toBe("horizontal");
+    // Away from every wall it keeps its orientation and lands on the grid.
+    await drag(openingButton("opening-2"), 40, -160);
+    await click(button("Save"));
+    expect(savedFloor(onSave).openings).toEqual([
+      { id: "opening-1", kind: "door", x: 1.8, y: 0, axis: "horizontal" },
+      { id: "opening-2", kind: "window", x: 2.4, y: -1.6, axis: "horizontal" },
+    ]);
+  });
+  it("carries the openings on a room's walls when the room is dragged", async () => {
+    const { onSave } = await edit({ config: opened() });
+    await drag(roomButton("room-1"), 113, -260);
+    await click(button("Save"));
+    expect(savedFloor(onSave).openings).toEqual([
+      { id: "opening-1", kind: "door", x: 5.2, y: -1, axis: "vertical" },
+      { id: "opening-2", kind: "window", x: 3.2, y: -2.6, axis: "horizontal" },
+    ]);
+  });
+  it("adds a door, then a window, on the next free wall of the room", async () => {
+    const { onSave } = await edit();
+    await click(tool("opening"));
+    expect(sheetTitle()).toBe("Add door or window");
+    expect(
+      [...sheet()!.querySelectorAll('[data-slot="segmented-item"]')].map(
+        (element) => [element.textContent, element.getAttribute("data-state")],
+      ),
+    ).toEqual([
+      ["Door", "on"],
+      ["Window", "off"],
+    ]);
+    await click(sheetButton("Add"));
+    expect(sheet()).toBeNull();
+    expect(openingButton("opening-1").getAttribute("aria-pressed")).toBe("true");
+    await click(tool("opening"));
+    await click(sheetButton("Window"));
+    await click(sheetButton("Add"));
+    await click(button("Save"));
+    expect(savedFloor(onSave).openings).toEqual([
+      { id: "opening-1", kind: "door", x: 2, y: 0, axis: "horizontal" },
+      { id: "opening-2", kind: "window", x: 0, y: 1.6, axis: "vertical" },
+    ]);
+  });
+  it("names openings in French for a French user", async () => {
+    await mount({ hass: fixture(true, "fr"), config: opened() });
+    await click(button("Modifier le plan"));
+    expect(openingButton("opening-1").getAttribute("aria-label")).toBe("Porte");
+    expect(openingButton("opening-2").getAttribute("aria-label")).toBe(
+      "Fenêtre",
+    );
+    await click(openingButton("opening-1"));
+    expect(sheetTitle()).toBe("Ouverture sélectionnée");
+    expect(field("Largeur de l'ouverture (m)").value).toBe("0.8");
+    expect(field<HTMLSelectElement>("Orientation du mur").value).toBe(
+      "vertical",
+    );
+    await click(tool("opening"));
+    expect(sheetTitle()).toBe("Ajouter une porte ou fenêtre");
+    await click(sheetButton("Annuler"));
+    await click(roomButton("room-1"));
+    await click(sheetButton("Terminé"));
+    expect(
+      container
+        .querySelector('[data-resize="room-1-nw"]')!
+        .getAttribute("aria-label"),
+    ).toBe("Redimensionner Living room par le coin supérieur gauche");
   });
   it("discards the draft on Cancel", async () => {
     const { onSave } = await edit();
     await click(roomButton("room-1"));
-    await click(button("Delete room"));
+    await click(sheetButton("Delete room"));
     await click(button("Cancel"));
     expect(onSave).not.toHaveBeenCalled();
     expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
@@ -1218,7 +1596,7 @@ describe("the editor", () => {
     const onSave = vi.fn().mockRejectedValue(new Error("offline"));
     await edit({ onSave });
     await click(roomButton("room-1"));
-    await click(button("Delete room"));
+    await click(sheetButton("Delete room"));
     await click(button("Save"));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Unable to save",

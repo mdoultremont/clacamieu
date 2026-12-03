@@ -44,12 +44,15 @@ MAX_FLOORS = 20
 MAX_FLOOR_ROOMS = 200
 MAX_FLOOR_MARKERS = 500
 MAX_FLOOR_ITEMS = 500
+MAX_FLOOR_OPENINGS = 200
 MAX_ID_LENGTH = 100
 MAX_COORDINATE = 200.0
 MIN_ROOM_SIDE = 0.5
 MAX_ROOM_SIDE = 50.0
 MIN_ITEM_SIDE = 0.2
 MAX_ITEM_SIDE = 20.0
+MIN_OPENING_WIDTH = 0.4
+MAX_OPENING_WIDTH = 10.0
 ITEM_ROTATIONS = (0, 90, 180, 270)
 
 
@@ -242,6 +245,18 @@ FLOORPLAN_ITEM_SCHEMA = vol.Schema(
         vol.Optional("rotation"): _rotation,
     }
 )
+FLOORPLAN_OPENING_KINDS = ("door", "window")
+FLOORPLAN_WALL_AXES = ("horizontal", "vertical")
+FLOORPLAN_OPENING_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): _ID,
+        vol.Required("kind"): vol.In(FLOORPLAN_OPENING_KINDS),
+        vol.Required("x"): _POSITION,
+        vol.Required("y"): _POSITION,
+        vol.Required("axis"): vol.In(FLOORPLAN_WALL_AXES),
+        vol.Optional("width"): _metres(MIN_OPENING_WIDTH, MAX_OPENING_WIDTH),
+    }
+)
 FLOOR_SCHEMA = vol.Schema(
     {
         vol.Required("id"): _ID,
@@ -256,6 +271,11 @@ FLOOR_SCHEMA = vol.Schema(
         ),
         vol.Optional("items"): vol.All(
             [FLOORPLAN_ITEM_SCHEMA], vol.Length(max=MAX_FLOOR_ITEMS), _unique("id")
+        ),
+        vol.Optional("openings"): vol.All(
+            [FLOORPLAN_OPENING_SCHEMA],
+            vol.Length(max=MAX_FLOOR_OPENINGS),
+            _unique("id"),
         ),
     }
 )

@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import { parseDashboardConfig } from "./dashboard-config";
 import {
   backWalls,
+  exteriorWall,
+  openEdge,
+  partitionWall,
   buildFloorplanView,
   clampCoordinate,
   clampDimension,
+  clampOpeningWidth,
   defaultFloorplan,
   floorBounds,
   frameRect,
@@ -17,12 +21,19 @@ import {
   itemSize,
   kelvinToRgb,
   markerKind,
+  maxOpeningWidth,
+  minOpeningWidth,
   nextRoomPosition,
   normalizeFloorplan,
+  openingDefaultWidth,
+  openingWall,
+  openingWidth,
   placeableEntities,
   pruneMissingFloorplanAreas,
+  resizeRoomFromCorner,
   roomAt,
   snapMeters,
+  snapOpeningToWall,
   thermalTint,
   warmLight,
 } from "./floorplan-view";
@@ -498,6 +509,347 @@ describe("furniture", () => {
       floors: [{ ...floor(), items }, floor()],
     });
     expect(view.floors.map((entry) => entry.items)).toEqual([items, []]);
+  });
+});
+
+describe("resizing a room from a corner", () => {
+  const start = { x: 2, y: 1, width: 4, height: 3 };
+  it("moves the dragged corner and holds the opposite one", () => {
+    expect(resizeRoomFromCorner(start, "se", 1.27, -0.92)).toEqual({
+      x: 2,
+      y: 1,
+      width: 5.2,
+      height: 2,
+    });
+    expect(resizeRoomFromCorner(start, "nw", 1.27, -0.92)).toEqual({
+      x: 3.2,
+      y: 0,
+      width: 2.8,
+      height: 4,
+    });
+    expect(resizeRoomFromCorner(start, "ne", 1.27, -0.92)).toEqual({
+      x: 2,
+      y: 0,
+      width: 5.2,
+      height: 4,
+    });
+    expect(resizeRoomFromCorner(start, "sw", 1.27, -0.92)).toEqual({
+      x: 3.2,
+      y: 1,
+      width: 2.8,
+      height: 2,
+    });
+  });
+  it.each(["nw", "ne", "sw", "se"] as const)(
+    "keeps the far corner of a room dragged by %s where it was",
+    (corner) => {
+      const next = resizeRoomFromCorner(start, corner, -0.63, 0.41);
+      const far = (room: typeof start) => [
+        corner.endsWith("w") ? room.x + room.width : room.x,
+        corner.startsWith("n") ? room.y + room.height : room.y,
+      ];
+      expect(far(next)).toEqual(far(start));
+      expect(Object.values(next)).toEqual(
+        Object.values(next).map((value) => snapMeters(value)),
+      );
+    },
+  );
+  it("leaves the room as it was without a move", () => {
+    for (const corner of ["nw", "ne", "sw", "se"] as const)
+      expect(resizeRoomFromCorner(start, corner, 0.04, -0.09)).toEqual(start);
+  });
+  it("stops at the smallest and the largest side from every corner", () => {
+    expect(resizeRoomFromCorner(start, "se", -10, -10)).toEqual({
+      x: 2,
+      y: 1,
+      width: 0.5,
+      height: 0.5,
+    });
+    // The far corner at 6, 4 stays put, so the near one stops 0.5 m from it.
+    expect(resizeRoomFromCorner(start, "nw", 10, 10)).toEqual({
+      x: 5.5,
+      y: 3.5,
+      width: 0.5,
+      height: 0.5,
+    });
+    expect(resizeRoomFromCorner(start, "ne", -10, 10)).toEqual({
+      x: 2,
+      y: 3.5,
+      width: 0.5,
+      height: 0.5,
+    });
+    expect(resizeRoomFromCorner(start, "sw", 10, -10)).toEqual({
+      x: 5.5,
+      y: 1,
+      width: 0.5,
+      height: 0.5,
+    });
+    expect(resizeRoomFromCorner(start, "se", 100, 100)).toMatchObject({
+      width: 50,
+      height: 50,
+    });
+    expect(resizeRoomFromCorner(start, "nw", -100, -100)).toEqual({
+      x: -44,
+      y: -46,
+      width: 50,
+      height: 50,
+    });
+  });
+  it("stops a corner at the coordinate limit", () => {
+    expect(
+      resizeRoomFromCorner({ x: -199, y: -198, width: 4, height: 3 }, "nw", -5, -5),
+    ).toEqual({ x: -200, y: -200, width: 5, height: 5 });
+  });
+});
+
+describe("doors and windows", () => {
+  // Two rooms share the wall at x = 4; a third stands under the first.
+  const rooms = [
+    room("a", 0, 0, 4, 3),
+    room("b", 4, 0, 3, 3),
+    room("c", 0, 3, 4, 2),
+  ];
+  it("gives a door 0.8 m and a window 1.4 m until a width is set", () => {
+    expect(openingDefaultWidth("door")).toBe(0.8);
+    expect(openingDefaultWidth("window")).toBe(1.4);
+    const door = { id: "o", kind: "door", x: 0, y: 0, axis: "horizontal" } as const;
+    expect(openingWidth(door)).toBe(0.8);
+    expect(openingWidth({ ...door, kind: "window" })).toBe(1.4);
+    expect(openingWidth({ ...door, width: 2 })).toBe(2);
+  });
+  it("keeps a width within 0.4 to 10 m", () => {
+    expect([minOpeningWidth, maxOpeningWidth]).toEqual([0.4, 10]);
+    expect([0.1, 0.4, 3, 25].map(clampOpeningWidth)).toEqual([0.4, 0.4, 3, 10]);
+  });
+  it("snaps onto an outside wall and turns along it", () => {
+    // 0.3 m under the top wall of the first room.
+    expect(snapOpeningToWall(rooms, 1.93, 0.3, "vertical")).toEqual({
+      x: 2,
+      y: 0,
+      axis: "horizontal",
+    });
+    // 0.4 m outside its left wall.
+    expect(snapOpeningToWall(rooms, -0.4, 1.31, "horizontal")).toEqual({
+      x: 0,
+      y: 1.4,
+      axis: "vertical",
+    });
+    // Under the bottom wall of the third room, and right of the second.
+    expect(snapOpeningToWall(rooms, 1.07, 5.5, "vertical")).toEqual({
+      x: 1,
+      y: 5,
+      axis: "horizontal",
+    });
+    expect(snapOpeningToWall(rooms, 7.5, 2.2, "horizontal")).toEqual({
+      x: 7,
+      y: 2.2,
+      axis: "vertical",
+    });
+  });
+  it("snaps onto the partition between two rooms", () => {
+    expect(snapOpeningToWall(rooms, 4.2, 1.52, "horizontal")).toEqual({
+      x: 4,
+      y: 1.6,
+      axis: "vertical",
+    });
+    expect(snapOpeningToWall(rooms, 2.5, 2.8, "vertical")).toEqual({
+      x: 2.6,
+      y: 3,
+      axis: "horizontal",
+    });
+  });
+  it("picks the nearest of two walls in reach", () => {
+    // Near a corner: 0.2 m from the left wall, 0.47 m from the top one.
+    expect(snapOpeningToWall(rooms, 0.2, 0.47, "horizontal")).toEqual({
+      x: 0,
+      y: 0.4,
+      axis: "vertical",
+    });
+    expect(snapOpeningToWall(rooms, 0.47, 0.2, "vertical")).toEqual({
+      x: 0.4,
+      y: 0,
+      axis: "horizontal",
+    });
+  });
+  it("stays within the wall's length past its end", () => {
+    expect(snapOpeningToWall(rooms, 7.3, -0.3, "vertical")).toEqual({
+      x: 7,
+      y: 0,
+      axis: "horizontal",
+    });
+  });
+  it("lands on the grid and keeps its orientation away from every wall", () => {
+    expect(snapOpeningToWall(rooms, 2.07, 1.49, "vertical")).toEqual({
+      x: 2,
+      y: 1.4,
+      axis: "vertical",
+    });
+    expect(snapOpeningToWall(rooms, 9.33, -2.11, "horizontal")).toEqual({
+      x: 9.4,
+      y: -2.2,
+      axis: "horizontal",
+    });
+    expect(snapOpeningToWall([], 500, -500, "horizontal")).toEqual({
+      x: 200,
+      y: -200,
+      axis: "horizontal",
+    });
+    // 0.6 m is within reach, a little more is not.
+    expect(snapOpeningToWall(rooms, 2, -0.6, "vertical").axis).toBe("horizontal");
+    expect(snapOpeningToWall(rooms, 2, -0.72, "vertical")).toEqual({
+      x: 2,
+      y: -0.8,
+      axis: "vertical",
+    });
+  });
+  it("finds the wall an opening is set in, and how high it stands", () => {
+    const wall = (x: number, y: number, axis: "horizontal" | "vertical") => {
+      const { room: owner, ...rest } = openingWall(rooms, { x, y, axis });
+      return { room: owner?.id ?? null, ...rest };
+    };
+    // The outside back walls stand tall.
+    expect(wall(2, 0, "horizontal")).toEqual({
+      room: "a",
+      back: true,
+      ...exteriorWall,
+    });
+    expect(wall(0, 1.4, "vertical")).toEqual({
+      room: "a",
+      back: true,
+      ...exteriorWall,
+    });
+    // A wall another room stands behind is a low partition.
+    expect(wall(4, 1.6, "vertical")).toEqual({
+      room: "b",
+      back: true,
+      ...partitionWall,
+    });
+    expect(wall(2, 3, "horizontal")).toEqual({
+      room: "c",
+      back: true,
+      ...partitionWall,
+    });
+    // A front edge has no wall, so the opening gets a low frame.
+    expect(wall(7, 1.6, "vertical")).toEqual({
+      room: "b",
+      back: false,
+      ...openEdge,
+    });
+    expect(wall(2, 5, "horizontal")).toEqual({
+      room: "c",
+      back: false,
+      ...openEdge,
+    });
+    expect(wall(20, 20, "horizontal")).toEqual({
+      room: null,
+      back: false,
+      ...openEdge,
+    });
+    // Along the same line but past the wall's end, it stands alone.
+    expect(wall(9, 0, "horizontal").room).toBeNull();
+    expect([exteriorWall.height, partitionWall.height, openEdge.height]).toEqual(
+      [28, 15, 12],
+    );
+  });
+
+  const parse = (openings: unknown) =>
+    parseDashboardConfig({
+      home_cards: null,
+      rooms: null,
+      floorplan: {
+        floors: [
+          { id: "ground", name: "Ground", rooms: [], markers: [], openings },
+        ],
+      },
+    }).floorplan!.floors[0];
+  const door = { id: "o1", kind: "door", x: 2, y: 0, axis: "horizontal" };
+  it("keeps valid openings and their width", () => {
+    const openings = [
+      door,
+      { id: "o2", kind: "window", x: 4, y: 1.6, axis: "vertical", width: 2.2 },
+    ];
+    expect(parse(openings).openings).toEqual(openings);
+  });
+  it("clamps a saved width to 0.4..10 m", () => {
+    expect(
+      parse([
+        { ...door, width: 0.1 },
+        { ...door, id: "o2", width: 40 },
+      ]).openings,
+    ).toEqual([
+      { ...door, width: 0.4 },
+      { ...door, id: "o2", width: 10 },
+    ]);
+  });
+  it("drops openings with a bad id, kind, wall, position, or width, and a repeated id", () => {
+    expect(
+      parse([
+        door,
+        { ...door },
+        { ...door, id: "" },
+        { ...door, id: 3 },
+        { ...door, id: "kind", kind: "gate" },
+        { ...door, id: "axis", axis: "diagonal" },
+        { ...door, id: "no-axis", axis: undefined },
+        { ...door, id: "far", x: 201 },
+        { ...door, id: "nan", y: Number.NaN },
+        { ...door, id: "text", y: "0" },
+        { ...door, id: "width", width: "1" },
+        { ...door, id: "infinite", width: Infinity },
+        null,
+      ]).openings,
+    ).toEqual([door]);
+  });
+  it("reads a plan without openings, or with a broken list, as having none", () => {
+    expect(parse(undefined)).not.toHaveProperty("openings");
+    expect(parse("doors")).not.toHaveProperty("openings");
+    expect(parse([])).not.toHaveProperty("openings");
+    expect(parse(undefined)).toEqual(floor());
+  });
+  it("keeps the first 200 openings of a floor", () => {
+    const many = Array.from({ length: 205 }, (_, index) => ({
+      ...door,
+      id: `o${index}`,
+    }));
+    expect(parse(many).openings).toHaveLength(200);
+  });
+  it("saves openings inside the limits and leaves an empty list out", () => {
+    const save = (openings: FloorplanFloor["openings"]) =>
+      normalizeFloorplan({ floors: [{ ...floor(), openings }] }, "en").floors[0];
+    expect(
+      save([
+        { id: "o1", kind: "door", x: 500, y: -500, axis: "vertical", width: 40 },
+        { id: "o2", kind: "window", x: 1, y: 2, axis: "horizontal", width: 0.1 },
+        { id: "o3", kind: "window", x: 1, y: 2, axis: "horizontal" },
+      ]).openings,
+    ).toEqual([
+      { id: "o1", kind: "door", x: 200, y: -200, axis: "vertical", width: 10 },
+      { id: "o2", kind: "window", x: 1, y: 2, axis: "horizontal", width: 0.4 },
+      { id: "o3", kind: "window", x: 1, y: 2, axis: "horizontal" },
+    ]);
+    expect(save([])).not.toHaveProperty("openings");
+    expect(save(undefined)).not.toHaveProperty("openings");
+  });
+  it("frames an opening that stands outside every room", () => {
+    expect(
+      floorBounds({
+        ...floor([room("a", 0, 0, 4, 3)]),
+        openings: [{ id: "o1", kind: "door", x: 9.5, y: -3, axis: "vertical" }],
+      }),
+    ).toEqual({ minX: -1, minY: -4, maxX: 11, maxY: 4, width: 12, height: 8 });
+  });
+  it("hands a floor's openings to the drawing", () => {
+    const openings: FloorplanFloor["openings"] = [
+      { id: "o1", kind: "door", x: 2, y: 0, axis: "horizontal" },
+    ];
+    const view = (floors: FloorplanFloor[]) =>
+      buildFloorplanView(fixture(), {
+        home_cards: null,
+        rooms: null,
+        floorplan: { floors },
+      }).floors[0];
+    expect(view([{ ...floor(), openings }]).openings).toEqual(openings);
+    expect(view([floor()]).openings).toEqual([]);
   });
 });
 
