@@ -27,13 +27,13 @@ export function RoomLargeCard({
   room,
   today,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   room: RoomCardData;
   today: Record<string, number | null> | null;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 }) {
   const t = messages(language);
@@ -51,7 +51,7 @@ export function RoomLargeCard({
           <RoomLightButton
             room={room}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
           <div className="min-w-0 flex-1">
@@ -83,7 +83,7 @@ export function RoomLargeCard({
             roomTemperature={room.temperature}
             heaters={room.heaters}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
             className="self-start"
           />

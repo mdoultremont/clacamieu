@@ -408,7 +408,7 @@ describe("live energy flow", () => {
       "Running · 1 kWh · €0.40",
       "Office",
       "220 W",
-      "PC 185 W · Screens 35 W",
+      "PC 185 W +1",
       "Living room",
       "92 W",
       "TV 92 W",

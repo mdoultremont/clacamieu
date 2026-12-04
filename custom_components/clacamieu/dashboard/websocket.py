@@ -19,7 +19,6 @@ from .models import (
     CONF_ROOMS,
     CONF_SECURITY,
     CONF_VACUUM,
-    DashboardConfig,
 )
 from .runtime import DashboardRuntime
 
@@ -109,7 +108,7 @@ CARD_SCHEMA = vol.Any(
     *[
         vol.Schema(
             {
-                vol.Required("id"): vol.All(str, vol.Length(min=1)),
+                vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
                 vol.Required("type"): card_type,
                 vol.Optional("hidden"): bool,
             }
@@ -118,7 +117,7 @@ CARD_SCHEMA = vol.Any(
     ],
     vol.Schema(
         {
-            vol.Required("id"): vol.All(str, vol.Length(min=1)),
+            vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
             vol.Required("type"): "rooms",
             vol.Optional("hidden"): bool,
             vol.Optional("area_ids"): vol.All(
@@ -131,7 +130,7 @@ CARD_SCHEMA = vol.Any(
     *[
         vol.Schema(
             {
-                vol.Required("id"): vol.All(str, vol.Length(min=1)),
+                vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
                 vol.Required("type"): card_type,
                 vol.Optional("hidden"): bool,
                 vol.Required("entity_id"): _domain_entity(domain),
@@ -144,10 +143,10 @@ CARD_SCHEMA = vol.Any(
     ],
     vol.Schema(
         {
-            vol.Required("id"): vol.All(str, vol.Length(min=1)),
+            vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
             vol.Required("type"): "entities",
             vol.Optional("hidden"): bool,
-            vol.Required("title"): str,
+            vol.Required("title"): vol.All(str, vol.Length(max=200)),
             vol.Required("entity_ids"): vol.All(
                 [cv.entity_id], vol.Length(max=MAX_ENTITIES)
             ),
@@ -314,15 +313,16 @@ def ws_get_config(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): COMMAND_UPDATE_CONFIG,
+        vol.Optional("expected_revision"): vol.All(int, vol.Range(min=0)),
         vol.Required(CONF_HOME_CARDS): vol.Any(
             None, vol.All([CARD_SCHEMA], vol.Length(max=MAX_CARDS), _unique("id"))
         ),
         vol.Required(CONF_ROOMS): vol.Any(
             None, vol.All([ROOM_SCHEMA], vol.Length(max=MAX_ROOMS), _unique("area_id"))
         ),
-        vol.Optional(CONF_SECURITY, default=None): vol.Any(None, SECURITY_SCHEMA),
-        vol.Optional(CONF_VACUUM, default=None): vol.Any(None, VACUUM_SCHEMA),
-        vol.Optional(CONF_FLOORPLAN, default=None): vol.Any(None, FLOORPLAN_SCHEMA),
+        vol.Optional(CONF_SECURITY): vol.Any(None, SECURITY_SCHEMA),
+        vol.Optional(CONF_VACUUM): vol.Any(None, VACUUM_SCHEMA),
+        vol.Optional(CONF_FLOORPLAN): vol.Any(None, FLOORPLAN_SCHEMA),
     }
 )
 @websocket_api.require_admin
@@ -339,7 +339,7 @@ async def ws_update_config(
     areas = ar.async_get(hass)
     area_ids = [room["area_id"] for room in msg[CONF_ROOMS] or []] + [
         room["area_id"]
-        for floor in (msg[CONF_FLOORPLAN] or {}).get("floors", [])
+        for floor in (msg.get(CONF_FLOORPLAN) or {}).get("floors", [])
         for room in floor["rooms"]
         if "area_id" in room
     ]
@@ -354,7 +354,11 @@ async def ws_update_config(
             f"Unknown areas: {', '.join(unknown)}",
         )
         return
-    await runtime.async_update(DashboardConfig.from_dict(msg))
+    if not await runtime.async_update(msg):
+        connection.send_error(
+            msg["id"], "conflict", "Dashboard settings changed. Reload and retry."
+        )
+        return
     connection.send_result(msg["id"], runtime.config.as_dict())
 
 

@@ -29,13 +29,13 @@ export function RoomCard({
   room,
   today,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   room: RoomCardData;
   today: Record<string, number | null> | null;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 }) {
   const t = messages(language);
@@ -51,7 +51,7 @@ export function RoomCard({
           <RoomLightButton
             room={room}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
           {room.temperature !== null && (
@@ -68,7 +68,7 @@ export function RoomCard({
             roomTemperature={room.temperature}
             heaters={room.heaters}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
             className="self-start"
           />
@@ -88,12 +88,12 @@ export function RoomCard({
 export function RoomLightButton({
   room,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   room: RoomCardData;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 }) {
   const t = messages(language);
@@ -110,7 +110,7 @@ export function RoomLightButton({
       type="button"
       aria-label={t.roomLights(room.name)}
       aria-pressed={lighting.on}
-      disabled={busy || !lighting.available}
+      disabled={isBusy(lighting.entityId) || !lighting.available}
       onClick={() => onAction(lighting.toggle)}
       className={cn(
         "relative z-20 grid size-9 shrink-0 place-items-center rounded-lg outline-none transition-[background-color,color,box-shadow,scale] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",

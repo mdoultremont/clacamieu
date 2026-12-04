@@ -59,15 +59,13 @@ function WeatherIcon({ state }: { state: string }) {
 export function Garden({
   hass,
   view,
-  busy,
+  isBusy,
   onAction,
-  error,
 }: {
   hass: HassLike;
   view: GardenView;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => Promise<boolean>;
-  error: string | null;
 }) {
   const t = messages(hass.language);
   const [forecast, setForecast] = useState<unknown>(null);
@@ -139,11 +137,6 @@ export function Garden({
           </div>
         )}
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       {view.weather?.daily && (
         <ItemSection title={t.forecast}>
           {days.length > 0 ? (
@@ -228,7 +221,7 @@ export function Garden({
                       size="sm"
                       className="min-h-11"
                       aria-label={action.label}
-                      disabled={busy || !valve.available}
+                      disabled={isBusy(action.entityId) || !valve.available}
                       onClick={() => onAction(action)}
                     >
                       {action.service === "open_valve" ||

@@ -38,6 +38,7 @@ export function EnergyLiveSankey({
       if (element.clientWidth > 0) setWidth(element.clientWidth);
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
@@ -79,11 +80,15 @@ export function EnergyLiveSankey({
         `${number(branch.cycle.kwh, 2)} kWh`,
         ...(branch.cycle.cost === null ? [] : [money(branch.cycle.cost, 2)]),
       ].join(" · ");
-    return [...branch.plugs]
+    const plugs = [...branch.plugs]
       .sort((a, b) => b.watts - a.watts)
-      .slice(0, 2)
+      .slice(0, wide ? 2 : 1)
       .map((plug) => `${plug.name} ${watts(plug.watts)}`)
       .join(" · ");
+    const suffix = !wide && branch.plugs.length > 1 ? ` +${branch.plugs.length - 1}` : "";
+    const detail = plugs + suffix;
+    if (!wide && detail.length * 6.51 > cardWidth - 20) return `+${branch.plugs.length}`;
+    return detail;
   };
 
   const wide = width >= 440;

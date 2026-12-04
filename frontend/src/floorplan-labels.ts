@@ -27,15 +27,18 @@ export function roomLabelSize(
   name: string,
   summary: string | null,
   compact: boolean,
+  selected = false,
 ): LabelSize {
   const m = metrics[compact ? "compact" : "regular"];
-  // A semibold glyph averages 0.6 em; the lighter summary runs narrower.
   const text = Math.max(
-    name.length * m.name * 0.6,
+    name.length * m.name * 0.72,
     (summary?.length ?? 0) * m.summary * 0.56,
   );
   return {
-    width: Math.min(m.max, Math.ceil(text) + m.padX * 2 + 2),
+    width: Math.min(
+      selected ? Infinity : m.max,
+      Math.ceil(text) + m.padX * 2 + 6,
+    ),
     // Vertical padding and border add 6 px.
     height: m.lines[0] + (summary ? m.lines[1] : 0) + 6,
   };
@@ -51,6 +54,7 @@ export function placeLabels(
   labels: readonly LabelBox[],
   bounds: LabelSize,
   gap = 4,
+  selectedId?: string,
 ): Map<string, { x: number; y: number }> {
   const clamp = (value: number, size: number, limit: number) =>
     size >= limit
@@ -72,15 +76,21 @@ export function placeLabels(
           (labels[i].height + labels[j].height) / 2 + gap - Math.abs(a.y - b.y);
         if (overlapX <= 0.01 || overlapY <= 0.01) continue;
         moved = true;
+        const share =
+          labels[i].id === selectedId
+            ? 0
+            : labels[j].id === selectedId
+              ? 1
+              : 0.5;
         if (overlapY <= overlapX) {
           // Labels at the same height split by their order in the list.
           const up = a.y < b.y || (a.y === b.y && i < j) ? -1 : 1;
-          a.y += (up * overlapY) / 2;
-          b.y -= (up * overlapY) / 2;
+          a.y += up * overlapY * share;
+          b.y -= up * overlapY * (1 - share);
         } else {
           const left = a.x < b.x || (a.x === b.x && i < j) ? -1 : 1;
-          a.x += (left * overlapX) / 2;
-          b.x -= (left * overlapX) / 2;
+          a.x += left * overlapX * share;
+          b.x -= left * overlapX * (1 - share);
         }
       }
     }

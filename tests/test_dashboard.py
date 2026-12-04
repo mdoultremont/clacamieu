@@ -1,6 +1,8 @@
 """Tests for the Maison dashboard panel and its settings."""
 
+from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import voluptuous as vol
@@ -9,6 +11,7 @@ from homeassistant.components import panel_custom
 from homeassistant.components.frontend import DATA_PANELS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.typing import (
@@ -20,6 +23,10 @@ from custom_components.clacamieu.const import (
     CONF_CONFIGURATION_TYPE,
     CONFIGURATION_TYPE_DASHBOARD,
     DOMAIN,
+)
+from custom_components.clacamieu.dashboard.runtime import (
+    DashboardRuntime,
+    DashboardStore,
 )
 from custom_components.clacamieu.dashboard.websocket import (
     FLOORPLAN_ITEM_KINDS,
@@ -161,6 +168,7 @@ async def test_settings_default_and_round_trip(
     await _setup_dashboard(hass)
     default = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert default["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": None,
         "security": None,
@@ -209,35 +217,39 @@ async def test_settings_default_and_round_trip(
         "vacuum": {"sections": ["statistics", "shortcuts"]},
         "floorplan": None,
     }
-    for saved in (
-        config,
-        {
-            "home_cards": [],
-            "rooms": [],
-            "security": None,
-            "vacuum": None,
-            "floorplan": {"floors": []},
-        },
-        {
-            "home_cards": None,
-            "rooms": None,
-            "security": None,
-            "vacuum": None,
-            "floorplan": None,
-        },
+    for revision, saved in enumerate(
+        (
+            config,
+            {
+                "home_cards": [],
+                "rooms": [],
+                "security": None,
+                "vacuum": None,
+                "floorplan": {"floors": []},
+            },
+            {
+                "home_cards": None,
+                "rooms": None,
+                "security": None,
+                "vacuum": None,
+                "floorplan": None,
+            },
+        ),
+        start=1,
     ):
         updated = await _ws(
             hass, hass_ws_client, {"type": "clacamieu/dashboard/config/update", **saved}
         )
-        assert updated["result"] == saved
+        assert updated["result"] == {**saved, "revision": revision}
         read_back = await _ws(
             hass, hass_ws_client, {"type": "clacamieu/dashboard/config"}
         )
-        assert read_back["result"] == saved
+        assert read_back["result"] == {**saved, "revision": revision}
         await hass.async_block_till_done()
         assert hass_storage["clacamieu.dashboard"]["version"] == 2
         assert hass_storage["clacamieu.dashboard"]["data"] == {
             **saved,
+            "revision": revision,
             "cycle_dismissals": {},
         }
 
@@ -260,6 +272,7 @@ async def test_settings_migrate_v1_store(
     await _setup_dashboard(hass)
     result = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert result["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": [{"area_id": area_id} for area_id in area_ids] or None,
         "security": None,
@@ -490,6 +503,7 @@ async def test_settings_stored_before_the_floorplan_load_without_one(
     await _setup_dashboard(hass)
     result = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert result["result"] == {
+        "revision": 0,
         "home_cards": [{"id": "summary", "type": "summary"}],
         "rooms": None,
         "security": None,
@@ -718,6 +732,12 @@ async def test_settings_reject_unknown_floorplan_areas(
         {"home_cards": [{"id": "a", "type": "entities", "entity_ids": []}]},
         {"home_cards": [{"id": "a", "type": "entities", "title": "Devices"}]},
         {"home_cards": [{"id": "", "type": "summary"}]},
+        {"home_cards": [{"id": "a" * 101, "type": "power"}]},
+        {
+            "home_cards": [
+                {"id": "a", "type": "entities", "title": "a" * 201, "entity_ids": []}
+            ]
+        },
         {"home_cards": [{"type": "summary"}]},
         {"home_cards": [{"id": "a", "type": "summary"}, {"id": "a", "type": "rooms"}]},
         {"home_cards": [{"id": "a", "type": "alarm", "entity_id": "vacuum.other"}]},
@@ -864,6 +884,7 @@ async def test_settings_reject_invalid_updates(
     assert result["error"]["code"] == "invalid_format"
     read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert read_back["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": None,
         "security": None,
@@ -913,6 +934,7 @@ async def test_settings_reject_unknown_areas_and_non_admins(
         hass_read_only_access_token,
     )
     assert non_admin_read["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": None,
         "security": None,
@@ -963,6 +985,7 @@ async def test_any_user_dismisses_a_finished_cycle_for_every_device(
     )
     await hass.async_block_till_done()
     assert hass_storage["clacamieu.dashboard"]["data"] == {
+        "revision": 1,
         "home_cards": [],
         "rooms": None,
         "security": None,
@@ -1006,3 +1029,60 @@ async def test_cycle_dismissal_rejects_unknown_entities_and_bad_times(
     assert result["error"]["code"] == code
     read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
     assert read_back["result"] == {"dismissed": {}}
+
+
+async def test_failed_dashboard_save_can_retry(hass: HomeAssistant) -> None:
+    """A dropped write leaves both snapshots available for retry."""
+    runtime = DashboardRuntime(hass)
+    changes = {"rooms": [], "expected_revision": 0}
+    ended = datetime(2026, 1, 1, tzinfo=UTC)
+    with patch.object(DashboardStore, "async_save", new_callable=AsyncMock):
+        with pytest.raises(HomeAssistantError, match="not persisted"):
+            await runtime.async_update(changes)
+        with pytest.raises(HomeAssistantError, match="not persisted"):
+            await runtime.async_dismiss_cycle("switch.washer", ended)
+    assert runtime.revision == 0
+    assert runtime.config.rooms is None
+    assert runtime.cycle_dismissals == {}
+    assert await runtime.async_update(changes)
+    await runtime.async_dismiss_cycle("switch.washer", ended)
+    assert runtime.revision == 1
+    assert runtime.cycle_dismissals == {"switch.washer": ended.isoformat()}
+
+
+@pytest.mark.parametrize(
+    "saved", ["bad date", "2026-02-31T12:00:00", "2026-02-01T12:00:00"]
+)
+async def test_malformed_cycle_timestamp(hass: HomeAssistant, saved: str) -> None:
+    """Replace a stored dismissal without a comparable timestamp."""
+    runtime = DashboardRuntime(hass)
+    runtime.cycle_dismissals["switch.washer"] = saved
+    ended = datetime(2026, 1, 1, tzinfo=UTC)
+    await runtime.async_dismiss_cycle("switch.washer", ended)
+    assert runtime.cycle_dismissals["switch.washer"] == ended.isoformat()
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_dashboard_revision_and_optional_sections(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Check revision conflicts, omitted settings, and explicit clears."""
+    await _setup_dashboard(hass)
+    msg = {
+        "type": "clacamieu/dashboard/config/update",
+        "home_cards": None,
+        "rooms": None,
+    }
+    sections = {
+        "security": {"hidden_entity_ids": []},
+        "vacuum": {"sections": []},
+        "floorplan": {"floors": []},
+    }
+    first = await _ws(hass, hass_ws_client, {**msg, **sections, "expected_revision": 0})
+    assert first["result"]["revision"] == 1
+    stale = await _ws(hass, hass_ws_client, {**msg, "expected_revision": 0})
+    assert stale["error"]["code"] == "conflict"
+    updated = await _ws(hass, hass_ws_client, {**msg, "expected_revision": 1})
+    assert updated["result"] == {**first["result"], "revision": 2}
+    cleared = await _ws(hass, hass_ws_client, {**msg, "floorplan": None})
+    assert cleared["result"] == {**updated["result"], "floorplan": None, "revision": 3}

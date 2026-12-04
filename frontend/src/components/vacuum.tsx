@@ -80,18 +80,16 @@ export function Vacuum({
   hass,
   config,
   now,
-  busy,
+  isBusy,
   onAction,
-  error,
   onMoreInfo,
   onCustomize,
 }: {
   hass: HassLike;
   config: DashboardConfig;
   now: Date;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
-  error: string | null;
   onMoreInfo: (entityId: string) => void;
   /** Saves the order of the page's sections; absent for non-admins. */
   onCustomize?: (sections: VacuumSection[]) => Promise<void>;
@@ -185,7 +183,7 @@ export function Vacuum({
                           size="icon"
                           className="size-11 shrink-0 rounded-full"
                           aria-label={shortcut.action.label}
-                          disabled={busy || !shortcut.available}
+                          disabled={isBusy(shortcut.action.entityId) || !shortcut.available}
                           onClick={() => onAction(shortcut.action)}
                         >
                           <Play />
@@ -253,7 +251,7 @@ export function Vacuum({
                 view={view}
                 chosen={chosen}
                 language={hass.language}
-                busy={busy || confirming}
+                isBusy={(id) => isBusy(id) || (id === view.id && confirming)}
                 onAction={(action) => {
                   setOrderError(false);
                   return onAction(action);
@@ -271,7 +269,7 @@ export function Vacuum({
                 <MaintenanceTray
                   maintenance={view.maintenance}
                   language={hass.language}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               </Section>
@@ -370,9 +368,9 @@ export function Vacuum({
           )}
         </div>
       </header>
-      {(error || orderError) && (
+      {orderError && (
         <p className="error" role="alert">
-          {error ?? t.vacuumOrderError}
+          {t.vacuumOrderError}
         </p>
       )}
       {servicesError && (
@@ -387,7 +385,7 @@ export function Vacuum({
           <StatusTray
             view={view}
             language={hass.language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
           {vacuumSectionOrder(config.vacuum).map((section) => (
@@ -463,12 +461,12 @@ const controlIcons: Record<
 function StatusTray({
   view,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   view: VacuumView;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
 }) {
   const t = messages(language);
@@ -479,7 +477,7 @@ function StatusTray({
         key={action.service}
         variant={index === 0 ? "default" : "outline"}
         className="h-11 flex-1"
-        disabled={busy || !view.available}
+        disabled={isBusy(view.id) || !view.available}
         onClick={() => onAction(action)}
       >
         <Icon />
@@ -492,7 +490,7 @@ function StatusTray({
         size="icon"
         className="size-11"
         aria-label={action.label}
-        disabled={busy || !view.available}
+        disabled={isBusy(view.id) || !view.available}
         onClick={() => onAction(action)}
       >
         <Icon />
@@ -1060,7 +1058,7 @@ function CleaningTray({
   view,
   chosen,
   language,
-  busy,
+  isBusy,
   onAction,
   onConfirmOrder,
   onClear,
@@ -1068,7 +1066,7 @@ function CleaningTray({
   view: VacuumView;
   chosen: VacuumRoom[];
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
   onConfirmOrder: (ids: number[]) => Promise<boolean>;
   onClear: () => void;
@@ -1090,7 +1088,7 @@ function CleaningTray({
             <button
               type="button"
               className="-my-1.5 -mr-1 shrink-0 rounded-md px-1.5 py-1.5 font-medium text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
-              disabled={busy}
+              disabled={isBusy(view.id)}
               onClick={onClear}
             >
               {t.clearSelection}
@@ -1111,7 +1109,7 @@ function CleaningTray({
               <Select
                 key={setting.id}
                 value={setting.value}
-                disabled={busy || !setting.available}
+                disabled={isBusy(setting.id) || !setting.available}
                 onValueChange={(value) => {
                   const option = setting.options.find(
                     (option) => option.value === value,
@@ -1146,7 +1144,7 @@ function CleaningTray({
         {action && (
           <Button
             className="h-11 w-full"
-            disabled={busy || !view.available}
+            disabled={isBusy(view.id) || !view.available}
             onClick={async () => {
               for (const step of actions) {
                 if (!(await onAction(step))) return;
@@ -1171,12 +1169,12 @@ function CleaningTray({
 function MaintenanceTray({
   maintenance,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   maintenance: VacuumView["maintenance"];
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
 }) {
   const t = messages(language);
@@ -1224,7 +1222,7 @@ function MaintenanceTray({
                   size="sm"
                   className="h-9 shrink-0"
                   aria-label={item.reset.label}
-                  disabled={busy}
+                  disabled={isBusy(item.reset.entityId)}
                   onClick={() => setConfirm(item)}
                 >
                   <Check />
@@ -1247,7 +1245,7 @@ function MaintenanceTray({
       <AlertDialog
         open={!!confirm}
         onOpenChange={(open) => {
-          if (!open && !busy) setConfirm(null);
+          if (!open && !(confirm?.reset && isBusy(confirm.reset.entityId))) setConfirm(null);
         }}
       >
         <AlertDialogContent>
@@ -1258,9 +1256,9 @@ function MaintenanceTray({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>{t.cancel}</AlertDialogCancel>
+            <AlertDialogCancel disabled={!!confirm?.reset && isBusy(confirm.reset.entityId)}>{t.cancel}</AlertDialogCancel>
             <Button
-              disabled={busy}
+              disabled={!!confirm?.reset && isBusy(confirm.reset.entityId)}
               onClick={async () => {
                 if (confirm?.reset && (await onAction(confirm.reset)))
                   setConfirm(null);

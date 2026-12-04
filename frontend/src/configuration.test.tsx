@@ -32,7 +32,7 @@ const initial: DashboardConfig = {
 };
 async function mount(admin = true, readFails = false) {
   let config = structuredClone(initial);
-  let reject = false;
+  let reject: boolean | "conflict" = false;
   const hass: HassLike = {
     states: {},
     entities: {},
@@ -46,10 +46,14 @@ async function mount(admin = true, readFails = false) {
     callService: vi.fn(),
     callWS: vi.fn().mockImplementation(async (message) => {
       if (message.type === "clacamieu/dashboard/config") {
-        if (readFails) throw new Error("Dashboard not set up");
+        if (readFails) {
+          readFails = false;
+          throw new Error("Dashboard not set up");
+        }
         return structuredClone(config);
       }
       if (message.type === "clacamieu/dashboard/config/update") {
+        if (reject === "conflict") throw { code: "conflict" };
         if (reject) throw new Error("failed");
         config = { home_cards: message.home_cards, rooms: message.rooms };
         return structuredClone(config);
@@ -98,7 +102,7 @@ async function mount(admin = true, readFails = false) {
     click,
     clickAndGoBack,
     button,
-    failSave: (value: boolean) => {
+    failSave: (value: boolean | "conflict") => {
       reject = value;
     },
   };
@@ -132,6 +136,7 @@ describe("configuration flow", () => {
       [
         {
           type: "clacamieu/dashboard/config/update",
+          expected_revision: 0,
           home_cards: [
             initial.home_cards![0],
             initial.home_cards![1],
@@ -186,7 +191,22 @@ describe("configuration flow", () => {
     expect(shadow.querySelector("h1")?.textContent).toBe("Home");
     expect(shadow.textContent).not.toContain("Edit");
     await click("More");
-    expect(shadow.textContent).not.toContain("Configure Maison");
+    await click("Configure Maison");
+    expect(shadow.querySelector("nav")).toBeTruthy();
+    expect(shadow.querySelector('[role="alert"]')?.textContent).toContain("could not be loaded");
+    await click("Try again");
+    expect(shadow.textContent).toContain("Done");
+  });
+  it("keeps the draft open and explains revision conflicts", async () => {
+    const { click, shadow, failSave } = await mount();
+    await click("More");
+    await click("Configure Maison");
+    failSave("conflict");
+    await click("Done");
+    expect(shadow.querySelector(".action-toast")?.textContent).toContain("Reload the page");
+    expect(location.pathname).toBe("/clacamieu/configuration");
+    await act(async () => shadow.querySelector<HTMLButtonElement>('.action-toast button')!.click());
+    expect(shadow.querySelector(".action-toast")).toBeNull();
   });
   it("discards draft changes, then saves the complete configuration exactly once", async () => {
     const { shadow, click, clickAndGoBack, hass } = await mount();
@@ -222,6 +242,7 @@ describe("configuration flow", () => {
       [
         {
           type: "clacamieu/dashboard/config/update",
+          expected_revision: 0,
           home_cards: [
             { id: "s", type: "power", hidden: true },
             initial.home_cards![1],
@@ -297,6 +318,7 @@ describe("configuration flow", () => {
       [
         {
           type: "clacamieu/dashboard/config/update",
+          expected_revision: 0,
           home_cards: null,
           rooms: null,
         },

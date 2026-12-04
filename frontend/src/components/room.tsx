@@ -55,7 +55,7 @@ import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 
 type ActionProps = {
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => Promise<boolean>;
 };
 
@@ -65,9 +65,8 @@ export function Room({
   lighting,
   language,
   onMoreInfo,
-  busy,
+  isBusy,
   onAction,
-  error,
   onCustomize,
   now,
 }: {
@@ -77,7 +76,6 @@ export function Room({
   lighting: RoomLighting | null;
   onMoreInfo: (entityId: string) => void;
   language: string;
-  error: string | null;
   /** Saves the room's element order and displays; absent for non-admins. */
   onCustomize?: (entities: RoomEntityConfig[]) => Promise<void>;
 } & ActionProps) {
@@ -139,18 +137,13 @@ export function Room({
             .join(" · ")}
         </p>
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       {lighting ? (
         <LightingTray
           name={view.name}
           lighting={lighting}
           lights={lights}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
         />
       ) : (
@@ -165,7 +158,7 @@ export function Room({
                 <LightRows
                   lights={lights}
                   language={language}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               </div>
@@ -185,7 +178,7 @@ export function Room({
                       label: scene.name,
                     },
                   }))}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               </section>
@@ -225,7 +218,7 @@ export function Room({
                 device={device}
                 language={language}
                 onMoreInfo={onMoreInfo}
-                busy={busy}
+                isBusy={isBusy}
                 onAction={onAction}
               />
             ),
@@ -255,7 +248,7 @@ export function Room({
         <RoomHeatingSection
           heaters={view.heaters}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
           onMoreInfo={onMoreInfo}
         />
@@ -354,7 +347,7 @@ function DeviceTile({
   device,
   language,
   onMoreInfo,
-  busy,
+  isBusy,
   onAction,
 }: {
   device: RoomDevice;
@@ -390,7 +383,7 @@ function DeviceTile({
               size="icon"
               className="size-11"
               aria-label={action.label}
-              disabled={busy || !device.available}
+              disabled={isBusy(device.id) || !device.available}
               onClick={() => onAction(action)}
             >
               {i === 0 ? <ArrowUp /> : <ArrowDown />}
@@ -401,7 +394,7 @@ function DeviceTile({
             <Switch
               aria-label={device.name}
               checked={device.on}
-              disabled={busy || !device.available}
+              disabled={isBusy(device.id) || !device.available}
               onCheckedChange={() => onAction(device.actions[0])}
             />
           </span>
@@ -522,7 +515,7 @@ function CycleTile({
 
 function SceneChips({
   scenes,
-  busy,
+  isBusy,
   onAction,
 }: {
   scenes: { id: string; name: string; action: ServiceAction }[];
@@ -533,7 +526,7 @@ function SceneChips({
         <Button
           key={scene.id}
           variant="secondary"
-          disabled={busy}
+          disabled={isBusy(scene.action.entityId)}
           className="min-h-11 shrink-0 rounded-full px-4"
           onClick={() => onAction(scene.action)}
         >
@@ -547,7 +540,7 @@ function SceneChips({
 function Brightness({
   light,
   language,
-  busy,
+  isBusy,
   onAction,
 }: { light: RoomLight; language: string } & ActionProps) {
   const [value, setValue] = useState(light.brightness ?? 100);
@@ -564,7 +557,7 @@ function Brightness({
           min={1}
           max={100}
           step={1}
-          disabled={busy || !light.available}
+          disabled={isBusy(light.id) || !light.available}
           onValueChange={([next]) => setValue(next)}
           onValueCommit={async ([next]) => {
             const done = await onAction({
@@ -588,7 +581,7 @@ function Brightness({
 function LightRows({
   lights,
   language,
-  busy,
+  isBusy,
   onAction,
 }: { lights: RoomLight[]; language: string } & ActionProps) {
   const t = messages(language);
@@ -617,7 +610,7 @@ function LightRows({
               <Switch
                 aria-label={light.name}
                 checked={light.on}
-                disabled={busy || !light.available}
+                disabled={isBusy(light.id) || !light.available}
                 onCheckedChange={() =>
                   onAction({
                     domain: "light",
@@ -638,7 +631,7 @@ function LightRows({
             key={`${light.id}-${light.brightness}`}
             light={light}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
         </>
@@ -741,7 +734,7 @@ function LightingTray({
   lighting,
   lights,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   name: string;
@@ -785,7 +778,7 @@ function LightingTray({
             <Switch
               aria-label={t.roomLights(name)}
               checked={on}
-              disabled={busy || !lighting.available}
+              disabled={isBusy(lighting.entityId) || !lighting.available}
               onCheckedChange={() => onAction(lighting.toggle)}
             />
           </span>
@@ -800,7 +793,7 @@ function LightingTray({
               min={1}
               max={100}
               step={1}
-              disabled={busy}
+              disabled={isBusy(lighting.entityId)}
               onValueChange={([next]) => setValue(next)}
               onValueCommit={async ([next]) => {
                 const done = await onAction({
@@ -819,7 +812,7 @@ function LightingTray({
           </div>
         )}
         {lighting.scenes.length > 0 && (
-          <SceneChips scenes={lighting.scenes} busy={busy} onAction={onAction} />
+          <SceneChips scenes={lighting.scenes} isBusy={isBusy} onAction={onAction} />
         )}
       </section>
       {lights.length > 0 && (
@@ -841,7 +834,7 @@ function LightingTray({
             <LightRows
               lights={lights}
               language={language}
-              busy={busy}
+              isBusy={isBusy}
               onAction={onAction}
             />
           </div>

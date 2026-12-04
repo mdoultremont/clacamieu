@@ -22,7 +22,7 @@ import {
 } from "./ui/drawer";
 
 type ActionProps = {
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 };
 
@@ -209,7 +209,7 @@ function StatusPill({
 function ModeBar({
   modes,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   modes: HeaterModeOption[];
@@ -228,7 +228,7 @@ function ModeBar({
           key={option.key}
           type="button"
           aria-pressed={option.active}
-          disabled={busy || option.active || option.disabled}
+          disabled={isBusy(option.action.entityId) || option.active || option.disabled}
           onClick={() => onAction(option.action)}
           className={cn(
             "min-h-10 flex-1 rounded-[8px] px-2 text-[0.8125rem] outline-none transition-[background-color,color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-default",
@@ -287,7 +287,7 @@ export function RoomHeaterChip({
   roomTemperature,
   heaters,
   language,
-  busy,
+  isBusy,
   onAction,
   className,
 }: {
@@ -364,7 +364,7 @@ export function RoomHeaterChip({
               <DrawerHeaterControls
                 heater={single}
                 language={language}
-                busy={busy}
+                isBusy={isBusy}
                 onAction={onAction}
               />
             ) : (
@@ -394,7 +394,7 @@ export function RoomHeaterChip({
                     <DrawerHeaterControls
                       heater={heater}
                       language={language}
-                      busy={busy}
+                      isBusy={isBusy}
                       onAction={onAction}
                     />
                   </div>
@@ -420,7 +420,7 @@ export function RoomHeaterChip({
 function DrawerHeaterControls({
   heater,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   heater: RoomHeater;
@@ -476,7 +476,7 @@ function DrawerHeaterControls({
       <ModeBar
         modes={heater.modes}
         language={language}
-        busy={busy}
+        isBusy={isBusy}
         onAction={(action) => {
           stepper.cancel();
           return onAction(action);
@@ -492,7 +492,7 @@ function DrawerHeaterControls({
 export function RoomHeatingSection({
   heaters,
   language,
-  busy,
+  isBusy,
   onAction,
   onMoreInfo,
 }: {
@@ -513,7 +513,7 @@ export function RoomHeatingSection({
             key={heater.id}
             heater={heater}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
             onMoreInfo={onMoreInfo}
           />
@@ -526,7 +526,7 @@ export function RoomHeatingSection({
 function RoomHeaterCard({
   heater,
   language,
-  busy,
+  isBusy,
   onAction,
   onMoreInfo,
 }: {
@@ -593,7 +593,7 @@ function RoomHeaterCard({
         <ModeBar
           modes={heater.modes}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={(action) => {
             stepper.cancel();
             return onAction(action);

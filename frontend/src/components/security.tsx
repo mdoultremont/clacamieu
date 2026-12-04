@@ -25,10 +25,7 @@ import { navigate } from "../navigation";
 import { Tray } from "./tray";
 import { messages, type Messages } from "../i18n";
 import { useActivity } from "../use-activity";
-import type {
-  SecuritySensorGroup,
-  SecurityView,
-} from "../security-view";
+import type { SecuritySensorGroup, SecurityView } from "../security-view";
 import type { HassLike } from "../types";
 import { AlarmModes } from "./alarm-modes";
 import { SecurityCustomization } from "./security-customization";
@@ -195,33 +192,47 @@ function CameraStill({
   const image = source
     ? `${source}${source.includes("?") ? "&" : "?"}_clacamieu=${refresh}`
     : null;
+  const unavailable = !image || failedSource !== null;
   return (
-    <Tray info={<span className="truncate">{camera.name}</span>}>
+    <Tray
+      info={!unavailable && <span className="truncate">{camera.name}</span>}
+    >
       <button
         type="button"
         aria-label={camera.name}
-        className="tray-card relative flex aspect-video items-center justify-center overflow-hidden text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onClick={onOpen}
+        className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${unavailable ? "min-h-12 gap-3 px-4 py-2 text-left" : "aspect-video justify-center text-muted-foreground"}`}
       >
         {image && failedSource !== image && (
           <img
             src={image}
             alt=""
-            className={`absolute inset-0 h-full w-full object-cover ${loaded ? "" : "opacity-0"}`}
-            onLoad={() => setLoaded(true)}
+            className={`absolute inset-0 h-full w-full object-cover ${loaded && !unavailable ? "" : "opacity-0"}`}
+            onLoad={() => {
+              setLoaded(true);
+              setFailedSource(null);
+            }}
             onError={() => {
               setLoaded(false);
               setFailedSource(image);
             }}
           />
         )}
-        {(!loaded || !image || failedSource === image) && (
-          <span className="flex flex-col items-center gap-1 px-2 text-center text-xs">
-            <Camera className="size-5" />
-            {image && failedSource !== image
-              ? messages(hass.language).cameraLoading
-              : messages(hass.language).unavailable}
-          </span>
+        {unavailable ? (
+          <>
+            <Camera className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">{camera.name}</span>
+            <span className="text-xs text-muted-foreground">
+              {messages(hass.language).unavailable}
+            </span>
+          </>
+        ) : (
+          !loaded && (
+            <span className="flex flex-col items-center gap-1 px-2 text-center text-xs">
+              <Camera className="size-5" />
+              {messages(hass.language).cameraLoading}
+            </span>
+          )
         )}
       </button>
     </Tray>
@@ -251,7 +262,12 @@ function SensorGroup({
           <Icon className="size-3.5" />
           {title}
         </h2>
-        <p className={cn("text-right", group.alert && "font-medium text-air-poor")}>
+        <p
+          className={cn(
+            "text-right",
+            group.alert && "font-medium text-air-poor",
+          )}
+        >
           {group.summary}
         </p>
       </div>
@@ -357,7 +373,8 @@ function Activity({
                         <span
                           className={cn(
                             "block text-xs",
-                            event.tone === "alert" && "font-medium text-air-poor",
+                            event.tone === "alert" &&
+                              "font-medium text-air-poor",
                           )}
                         >
                           {event.state}

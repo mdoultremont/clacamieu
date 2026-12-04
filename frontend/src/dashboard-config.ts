@@ -300,6 +300,7 @@ export function parseDashboardConfig(value: unknown): DashboardConfig {
   const vacuum = parseVacuum(value.vacuum);
   const floorplan = parseFloorplan(value.floorplan);
   return {
+    ...(typeof value.revision === "number" && { revision: value.revision }),
     home_cards: parseList(value.home_cards, parseCard, (card) => card.id),
     rooms: parseList(value.rooms, parseRoom, (room) => room.area_id),
     ...(security && { security }),

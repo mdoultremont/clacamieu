@@ -1,11 +1,15 @@
-import { Fragment, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Tray } from "./tray";
 import { Plug } from "lucide-react";
 import { cycleAppliances } from "../cycle-view";
-import {
-  buildEnergyLiveView,
-  visiblePlugReadings,
-} from "../energy-live-view";
+import { buildEnergyLiveView, visiblePlugReadings } from "../energy-live-view";
 import {
   buildEnergyView,
   energyCurrency,
@@ -61,86 +65,89 @@ export function Energy({
     live.totalWatts > 0 ||
     baseload !== null;
   const t = messages(hass.language);
+  const view =
+    state.status === "ready"
+      ? buildEnergyView(state.prefs, state.statistics, hass, period, state.now)
+      : null;
   return (
     <>
       <header>
         <h1 className="text-xl font-semibold tracking-tight">{t.energy}</h1>
       </header>
-      {showLive && (
-        <EnergyLiveSankey
-          view={live}
-          language={hass.language}
-          currency={energyCurrency(hass)}
-        />
-      )}
-      <Segmented
-        value={period}
-        aria-label={t.energyPeriod}
-        className="w-full"
-        onValueChange={(value) => setPeriod(value as EnergyPeriod)}
-      >
-        {(["day", "week", "month", "year"] as const).map((value) => (
-          <SegmentedItem key={value} value={value} className="min-h-11">
-            {t.energyPeriods[value]}
-          </SegmentedItem>
-        ))}
-      </Segmented>
-      {state.status === "loading" ? (
-        <p role="status" className="px-4 text-muted-foreground">
-          {t.energyLoading}
-        </p>
-      ) : state.status === "empty" ? (
-        <Tray>
-          <div className="tray-card space-y-3 p-4">
-            <p className="text-muted-foreground">{t.energyEmpty}</p>
-            <Button
-              variant="outline"
-              className="h-auto min-h-11 whitespace-normal"
-              asChild
-            >
-              <a href="/config/energy">{t.energySettings}</a>
-            </Button>
-          </div>
-        </Tray>
-      ) : state.status === "error" ? (
-        <Tray>
-          <div className="tray-card space-y-3 p-4">
-            <p role="alert">{t.energyError}</p>
-            <Button variant="outline" onClick={reload}>
-              {t.retry}
-            </Button>
-          </div>
-        </Tray>
-      ) : (
-        <EnergyContent
-          key={period}
-          view={buildEnergyView(
-            state.prefs,
-            state.statistics,
-            hass,
-            period,
-            state.now,
+      <div className="energy-columns">
+        <div className="energy-column">
+          {showLive && (
+            <EnergyLiveSankey
+              view={live}
+              language={hass.language}
+              currency={energyCurrency(hass)}
+            />
           )}
-          language={hass.language}
-          currency={energyCurrency(hass)}
-          period={period}
-        />
-      )}
+          <Segmented
+            value={period}
+            aria-label={t.energyPeriod}
+            className="w-full"
+            onValueChange={(value) => setPeriod(value as EnergyPeriod)}
+          >
+            {(["day", "week", "month", "year"] as const).map((value) => (
+              <SegmentedItem key={value} value={value} className="min-h-11">
+                {t.energyPeriods[value]}
+              </SegmentedItem>
+            ))}
+          </Segmented>
+          {view && (
+            <EnergyTotals
+              view={view}
+              period={period}
+              currency={energyCurrency(hass)}
+              language={hass.language}
+            />
+          )}
+        </div>
+        <div className="energy-column">
+          {state.status === "loading" ? (
+            <p role="status" className="px-4 text-muted-foreground">
+              {t.energyLoading}
+            </p>
+          ) : state.status === "empty" ? (
+            <Tray>
+              <div className="tray-card space-y-3 p-4">
+                <p className="text-muted-foreground">{t.energyEmpty}</p>
+                <Button
+                  variant="outline"
+                  className="h-auto min-h-11 whitespace-normal"
+                  asChild
+                >
+                  <a href="/config/energy">{t.energySettings}</a>
+                </Button>
+              </div>
+            </Tray>
+          ) : state.status === "error" ? (
+            <Tray>
+              <div className="tray-card space-y-3 p-4">
+                <p role="alert">{t.energyError}</p>
+                <Button variant="outline" onClick={reload}>
+                  {t.retry}
+                </Button>
+              </div>
+            </Tray>
+          ) : (
+            view && (
+              <EnergyBreakdown
+                key={period}
+                view={view}
+                language={hass.language}
+                currency={energyCurrency(hass)}
+              />
+            )
+          )}
+        </div>
+      </div>
     </>
   );
 }
 
-function EnergyContent({
-  view,
-  language,
-  currency,
-  period,
-}: {
-  view: EnergyView;
-  language: string;
-  currency: string;
-  period: EnergyPeriod;
-}) {
+function energyFormats(language: string, currency: string) {
   const t = messages(language);
   const number = (value: number, digits = 2) =>
     new Intl.NumberFormat(locale(language), {
@@ -153,6 +160,22 @@ function EnergyContent({
       style: "currency",
       currency,
     }).format(value);
+  return { number, energy, money };
+}
+
+function EnergyTotals({
+  view,
+  language,
+  currency,
+  period,
+}: {
+  view: EnergyView;
+  language: string;
+  currency: string;
+  period: EnergyPeriod;
+}) {
+  const t = messages(language);
+  const { energy, money } = energyFormats(language, currency);
   const change =
     view.change === null
       ? "—"
@@ -170,27 +193,42 @@ function EnergyContent({
     },
   ];
   return (
-    <>
-      <section className="grid grid-cols-2 gap-3">
-        {cards.map((card, index) => (
-          <Tray key={card.label}>
-            <div
-              className={`tray-card flex min-w-0 flex-1 flex-col gap-2 p-4 ${index === 1 ? "text-muted-foreground" : ""}`}
+    <section className="grid grid-cols-2 gap-3">
+      {cards.map((card, index) => (
+        <Tray key={card.label}>
+          <div
+            className={`tray-card flex min-w-0 flex-1 flex-col gap-2 p-4 ${index === 1 ? "text-muted-foreground" : ""}`}
+          >
+            <h2 className="text-muted-foreground">{card.label}</h2>
+            <p
+              aria-label={card.value === "—" ? t.energyNoData : undefined}
+              className="break-words text-2xl font-semibold tabular-nums"
             >
-              <h2 className="text-muted-foreground">{card.label}</h2>
-              <p
-                aria-label={card.value === "—" ? t.energyNoData : undefined}
-                className="break-words text-2xl font-semibold tabular-nums"
-              >
-                {card.value}
-              </p>
-              {card.detail && (
-                <p className="text-xs text-muted-foreground">{card.detail}</p>
-              )}
-            </div>
-          </Tray>
-        ))}
-      </section>
+              {card.value}
+            </p>
+            {card.detail && (
+              <p className="text-xs text-muted-foreground">{card.detail}</p>
+            )}
+          </div>
+        </Tray>
+      ))}
+    </section>
+  );
+}
+
+function EnergyBreakdown({
+  view,
+  language,
+  currency,
+}: {
+  view: EnergyView;
+  language: string;
+  currency: string;
+}) {
+  const t = messages(language);
+  const { number, energy, money } = energyFormats(language, currency);
+  return (
+    <>
       <ConsumptionChart
         buckets={view.buckets}
         summary={t.energyChartSummary(energy(view.kwh))}
@@ -271,7 +309,21 @@ export function ConsumptionChart({
   const maximum = Math.max(...buckets.map((bucket) => bucket.kwh ?? 0), 0.1);
   const ceiling = Math.ceil(maximum * 10) / 10;
   const hasData = buckets.some((bucket) => bucket.kwh !== null);
-  const width = 360;
+  const chart = useRef<SVGSVGElement>(null);
+  const [width, setWidth] = useState(360);
+  useLayoutEffect(() => {
+    const element = chart.current;
+    if (!element) return;
+    const measure = () => {
+      const measured = element.getBoundingClientRect().width;
+      if (measured > 0) setWidth(measured);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const left = 42;
   const plotWidth = width - left - 4;
   const plotHeight = 144;
@@ -286,6 +338,7 @@ export function ConsumptionChart({
           {t.energyConsumption}
         </h2>
         <svg
+          ref={chart}
           viewBox={`0 0 ${width} 192`}
           className="h-48 w-full overflow-visible tabular-nums"
           role="group"

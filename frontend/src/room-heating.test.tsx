@@ -108,7 +108,7 @@ describe("RoomCard heating chip and drawer", () => {
             room={card}
             today={null}
             language="fr"
-            busy={false}
+            isBusy={() => false}
             onAction={onAction}
           />
         </PortalContainerContext>,
@@ -198,9 +198,8 @@ describe("Room page heating section", () => {
             lighting={null}
             language="fr"
             onMoreInfo={onMoreInfo}
-            busy={false}
+            isBusy={() => false}
             onAction={onAction}
-            error={null}
           />
         </PortalContainerContext>,
       ),
@@ -261,9 +260,8 @@ describe("Room page heating section", () => {
               lighting={null}
               language="fr"
               onMoreInfo={vi.fn()}
-              busy={false}
+              isBusy={() => false}
               onAction={onAction}
-              error={null}
             />
           </PortalContainerContext>,
         ),
@@ -370,9 +368,8 @@ describe("Room page heating section", () => {
             lighting={null}
             language="fr"
             onMoreInfo={vi.fn()}
-            busy={false}
+            isBusy={() => false}
             onAction={onAction}
-            error={null}
           />
         </PortalContainerContext>,
       ),

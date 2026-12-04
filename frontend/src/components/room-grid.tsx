@@ -17,13 +17,13 @@ export function RoomGrid({
   rooms,
   today,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   rooms: RoomCardData[];
   today: Record<string, number | null> | null;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 }) {
   return (
@@ -34,7 +34,7 @@ export function RoomGrid({
           room={room}
           today={today}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
         />
       ))}

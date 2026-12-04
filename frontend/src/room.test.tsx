@@ -117,9 +117,8 @@ async function mount(
           lighting={null}
           language="en"
           onMoreInfo={vi.fn()}
-          busy={false}
+          isBusy={() => false}
           onAction={vi.fn()}
-          error={null}
           onCustomize={onCustomize}
         />
       </PortalContainerContext>,

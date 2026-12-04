@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Ellipsis, House, LayoutGrid, Shield, Zap } from "lucide-react";
+import { Ellipsis, House, LayoutGrid, Shield, X, Zap } from "lucide-react";
 import { createKeyedQueue } from "./action-queue";
 import { Configuration } from "./components/configuration";
 import { Energy } from "./components/energy";
@@ -60,6 +60,8 @@ export function App({
     requestedRoute.screen === "configuration" && !hass?.user.is_admin
       ? { screen: "home" as const }
       : requestedRoute;
+  const [configError, setConfigError] = useState(false);
+  const [configAttempt, retryConfig] = useState(0);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [config, setConfig] = useState<DashboardConfig>({
     home_cards: null,
@@ -72,7 +74,7 @@ export function App({
   // Calls in flight, by entity. One entity's calls queue; others run alongside.
   const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
   const [actions] = useState(() => createKeyedQueue(setInFlight));
-  const busy = inFlight.size > 0;
+  const isBusy = (entityId: string) => inFlight.has(entityId);
   const hassRef = useRef(hass);
   hassRef.current = hass;
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +86,8 @@ export function App({
   useEffect(() => {
     if (!hass) return;
     let current = true;
+    setConfigLoaded(false);
+    setConfigError(false);
     hass
       .callWS<unknown>({ type: "clacamieu/dashboard/config" })
       .then((value) => {
@@ -94,12 +98,12 @@ export function App({
       })
       .catch(() => {
         // Editing without the stored settings would overwrite them on save.
-        if (current) setConfig({ home_cards: null, rooms: null });
+        if (current) setConfigError(true);
       });
     return () => {
       current = false;
     };
-  }, [hass?.callWS]);
+  }, [hass?.callWS, configAttempt]);
   useEffect(() => {
     if (!hass) return;
     let current = true;
@@ -152,16 +156,14 @@ export function App({
       }),
     );
   }
-  if (!hass || (route.screen === "configuration" && !configLoaded))
+  if (!hass)
     return (
       <div className="loading" role="status">
         {t.loading}
       </div>
     );
   const room =
-    route.screen === "room"
-      ? buildRoomView(hass, config, route.areaId)
-      : null;
+    route.screen === "room" ? buildRoomView(hass, config, route.areaId) : null;
   const tabs = [
     { key: "home", label: t.home, icon: House },
     { key: "rooms", label: t.rooms, icon: LayoutGrid },
@@ -176,10 +178,27 @@ export function App({
           floorplan: pruneMissingFloorplanAreas(next.floorplan, hass.areas),
         }
       : next;
-    const saved = await hass.callWS<unknown>({
-      type: "clacamieu/dashboard/config/update",
-      ...cleaned,
-    });
+    const { revision, ...sections } = cleaned;
+    const saved = await hass
+      .callWS<unknown>({
+        type: "clacamieu/dashboard/config/update",
+        ...sections,
+        expected_revision: revision ?? config.revision ?? 0,
+        rooms: next.rooms?.filter((room) => hass.areas[room.area_id]) ?? null,
+        home_cards:
+          next.home_cards?.map((card) =>
+            card.type === "rooms" && card.area_ids
+              ? {
+                  ...card,
+                  area_ids: card.area_ids.filter((id) => hass.areas[id]),
+                }
+              : card,
+          ) ?? null,
+      })
+      .catch((reason) => {
+        if (reason?.code === "conflict") setError(t.configConflict);
+        throw reason;
+      });
     setConfig(parseDashboardConfig(saved));
   };
   function openConfiguration() {
@@ -198,7 +217,9 @@ export function App({
       className={`panel-shell ${narrow ? "narrow" : "wide"}`}
       lang={hass.language}
     >
-      {route.screen === "configuration" && hass.user.is_admin ? (
+      {route.screen === "configuration" &&
+      hass.user.is_admin &&
+      configLoaded ? (
         <Configuration
           hass={hass}
           config={config}
@@ -212,8 +233,29 @@ export function App({
       ) : (
         <>
           <main className="page-scroll">
-            <div className="page-content">
-              {route.screen === "home" ? (
+            <div
+              className={`page-content ${route.screen === "energy" ? "energy-page" : ""}`}
+            >
+              {configError && (
+                <div
+                  role={route.screen === "configuration" ? "alert" : "status"}
+                  className="tray-card flex items-center justify-between gap-3 px-4 py-2"
+                >
+                  {t.configLoadError}
+                  <button
+                    className="min-h-11 font-medium"
+                    onClick={() => retryConfig((value) => value + 1)}
+                  >
+                    {t.retry}
+                  </button>
+                </div>
+              )}
+              {route.screen === "configuration" ? (
+                <header>
+                  <h1>{t.configuration}</h1>
+                  {!configError && <p role="status">{t.loading}</p>}
+                </header>
+              ) : route.screen === "home" ? (
                 <Home
                   view={buildHomeView(hass, config, now, controllers)}
                   now={now}
@@ -222,7 +264,7 @@ export function App({
                   vacuum={buildVacuumView(hass, config, { services, now })}
                   language={hass.language}
                   onAction={runAction}
-                  busy={busy}
+                  isBusy={isBusy}
                 />
               ) : route.screen === "security" ? (
                 <Security
@@ -246,7 +288,7 @@ export function App({
                   rooms={buildRoomCards(hass, config, controllers)}
                   hass={hass}
                   onAction={runAction}
-                  busy={busy}
+                  isBusy={isBusy}
                 />
               ) : route.screen === "room" ? (
                 <Room
@@ -255,15 +297,10 @@ export function App({
                   hass={hass}
                   now={now}
                   onMoreInfo={openMoreInfo}
-                  lighting={buildRoomLighting(
-                    hass,
-                    route.areaId,
-                    controllers,
-                  )}
+                  lighting={buildRoomLighting(hass, route.areaId, controllers)}
                   language={hass.language}
                   onAction={runAction}
-                  busy={busy}
-                  error={error}
+                  isBusy={isBusy}
                   onCustomize={
                     hass.user.is_admin && configLoaded
                       ? (entities) =>
@@ -286,8 +323,7 @@ export function App({
                   config={config}
                   now={now}
                   onAction={runAction}
-                  busy={busy}
-                  error={error}
+                  isBusy={isBusy}
                   onMoreInfo={openMoreInfo}
                   onCustomize={
                     hass.user.is_admin && configLoaded
@@ -308,8 +344,7 @@ export function App({
                   hass={hass}
                   view={buildGardenView(hass)}
                   onAction={runAction}
-                  busy={busy}
-                  error={error}
+                  isBusy={isBusy}
                 />
               ) : route.screen === "floorplan" ? (
                 <Floorplan
@@ -317,8 +352,7 @@ export function App({
                   config={config}
                   controllers={controllers}
                   onAction={runAction}
-                  busy={busy}
-                  error={error}
+                  isBusy={isBusy}
                   onSave={
                     hass.user.is_admin && configLoaded
                       ? (floorplan) => saveConfig({ ...config, floorplan })
@@ -333,9 +367,7 @@ export function App({
                   comfort={buildComfortView(hass, config)}
                   garden={buildGardenView(hass)}
                   onConfigure={
-                    configLoaded
-                      ? openConfiguration
-                      : undefined
+                    configLoaded || configError ? openConfiguration : undefined
                   }
                   toggleMenu={() =>
                     host.dispatchEvent(
@@ -346,14 +378,6 @@ export function App({
                     )
                   }
                 />
-              )}
-              {(route.screen === "home" ||
-                route.screen === "rooms" ||
-                (route.screen === "room" && !room)) &&
-                error && (
-                <p className="error" role="alert">
-                  {error}
-                </p>
               )}
             </div>
           </main>
@@ -387,6 +411,22 @@ export function App({
             </div>
           </nav>
         </>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="action-toast tray-card flex items-center gap-3 px-4 shadow-lg"
+        >
+          {error}
+          <button
+            type="button"
+            className="grid size-11 shrink-0 place-items-center"
+            aria-label={t.close}
+            onClick={() => setError(null)}
+          >
+            <X size={16} />
+          </button>
+        </div>
       )}
     </div>
   );

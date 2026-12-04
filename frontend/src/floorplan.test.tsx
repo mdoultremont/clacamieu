@@ -166,8 +166,7 @@ async function mount(
             hass={fixture()}
             config={withPlan()}
             controllers={new Set()}
-            busy={false}
-            error={null}
+            isBusy={() => false}
             onAction={onAction}
             onSave={onSave}
             {...props}
@@ -705,15 +704,12 @@ describe("the plan", () => {
       label: "Kettle",
     });
   });
-  it("holds the controls while an action runs and shows its error", async () => {
-    const { onAction } = await mount({ busy: true, error: "The action failed." });
+  it("holds only the control whose action is running", async () => {
+    const { onAction } = await mount({ isBusy: (id) => id === "switch.kettle" });
     expect(button("Kettle").disabled).toBe(true);
-    expect(button("Toggle the lights in Living room").disabled).toBe(true);
-    await click(container.querySelector('[data-room="room-1"]')!);
+    expect(button("Toggle the lights in Living room").disabled).toBe(false);
+    await click(button("Kettle"));
     expect(onAction).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The action failed.",
-    );
   });
   it("shows only the chosen layer's markers, and lamps only on Lights", async () => {
     await mount();
@@ -849,7 +845,7 @@ describe("room labels on a measured plan", () => {
           id: label.dataset.roomLabel!,
           left: parseFloat(label.style.left),
           top: parseFloat(label.style.top),
-          width: parseFloat(pill.style.width),
+          width: parseFloat(pill.style.minWidth),
           compact: pill.className.includes("px-1.5"),
         };
       },
@@ -1812,6 +1808,7 @@ describe("the Plan page in Maison", () => {
     expected.floors[0].rooms.pop();
     expect(hass.callWS).toHaveBeenCalledWith({
       type: "clacamieu/dashboard/config/update",
+      expected_revision: 0,
       ...stored,
       floorplan: expected,
     });

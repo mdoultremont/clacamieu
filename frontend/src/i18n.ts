@@ -483,6 +483,8 @@ export const en = {
   energySettings: "Home Assistant Energy settings",
   energyLoading: "Loading energy statistics…",
   energyError: "Unable to load energy statistics.",
+  configLoadError: "Maison settings could not be loaded.",
+  configConflict: "Maison settings changed in another tab. Reload the page before saving.",
   retry: "Try again",
   crashTitle: "Maison ran into a problem",
   crashDescription:
@@ -1107,6 +1109,8 @@ export const fr: Messages = {
   energySettings: "Paramètres Énergie de Home Assistant",
   energyLoading: "Chargement des statistiques d’énergie…",
   energyError: "Impossible de charger les statistiques d’énergie.",
+  configLoadError: "Impossible de charger les réglages de Maison.",
+  configConflict: "Les réglages de Maison ont changé dans un autre onglet. Rechargez la page avant d’enregistrer.",
   retry: "Réessayer",
   crashTitle: "Maison a rencontré un problème",
   crashDescription:

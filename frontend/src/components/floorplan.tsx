@@ -57,8 +57,7 @@ export function Floorplan({
   hass,
   config,
   controllers,
-  busy,
-  error,
+  isBusy,
   onAction,
   onSave,
 }: {
@@ -66,8 +65,7 @@ export function Floorplan({
   config: DashboardConfig;
   /** The scripts that run a room's lighting, from `lightingControllers`. */
   controllers: ReadonlySet<string>;
-  busy: boolean;
-  error: string | null;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
   /** Saves the plan; absent for non-admins. */
   onSave?: (floorplan: FloorplanConfig) => Promise<void>;
@@ -116,11 +114,6 @@ export function Floorplan({
           )}
         </div>
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       {!floor ? (
         <Tray>
           <div className="tray-card flex flex-col items-center gap-3 px-6 py-10 text-center">
@@ -186,7 +179,7 @@ export function Floorplan({
             floor={floor}
             layer={layer}
             language={hass.language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
         </>
@@ -239,13 +232,13 @@ function FloorCanvas({
   floor,
   layer,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   floor: FloorplanFloorView;
   layer: FloorplanLayer;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
 }) {
   const t = messages(language);
@@ -298,7 +291,7 @@ function FloorCanvas({
   }
   function pick(room: FloorplanRoomView) {
     setSelectedId(room.id);
-    if (layer === "lights" && !busy) void toggle(room);
+    if (layer === "lights" && !room.toggle.some(action => isBusy(action.entityId))) void toggle(room);
   }
   const openings = floor.openings.map(
     (opening): PlacedOpening => ({
@@ -315,7 +308,7 @@ function FloorCanvas({
     );
     return {
       room,
-      size: roomLabelSize(room.name, roomSummary(room, layer, language), compact),
+      size: roomLabelSize(room.name, roomSummary(room, layer, language), compact, room === selected),
       // Shares of the frame, so they hold at any size.
       x: (px - frame.x) / frame.width,
       y: (py - frame.y) / frame.height,
@@ -336,7 +329,7 @@ function FloorCanvas({
             y: y * screen.height,
             ...size,
           })),
-          screen,
+          screen, 4, selected?.id,
         )
       : null;
   // Back rooms are painted first, so a nearer wall covers what stands behind it.
@@ -362,7 +355,7 @@ function FloorCanvas({
               className="relative mx-auto w-full"
               style={{
                 aspectRatio: `${frame.width} / ${frame.height}`,
-                maxWidth: `calc(70dvh * ${frame.width / frame.height})`,
+                maxWidth: `calc(var(--plan-height, 70dvh) * ${frame.width / frame.height})`,
               }}
             >
               <svg
@@ -510,6 +503,7 @@ function FloorCanvas({
                     data-room-label={room.id}
                     className="absolute"
                     style={{
+                      zIndex: room === selected ? 1 : undefined,
                       left: share(spot ? spot.x / screen.width : x),
                       top: share(spot ? spot.y / screen.height : y),
                       // The zoom is undone on the text, so a closer look keeps it sharp.
@@ -540,7 +534,7 @@ function FloorCanvas({
                   <Marker
                     marker={marker}
                     language={language}
-                    busy={busy}
+                    isBusy={isBusy}
                     onAction={onAction}
                   />
                 </div>
@@ -574,7 +568,7 @@ function FloorCanvas({
           room={selected}
           layer={layer}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onToggle={() => toggle(selected)}
           onAction={onAction}
         />
@@ -1263,7 +1257,7 @@ function RoomPill({
         compact ? "px-1.5" : "px-2",
         selected && "border-foreground/30",
       )}
-      style={{ width }}
+      style={{ minWidth: width, width: "max-content", maxWidth: selected ? undefined : width }}
       onClick={onPick}
     >
       <span
@@ -1298,14 +1292,14 @@ function RoomDock({
   room,
   layer,
   language,
-  busy,
+  isBusy,
   onToggle,
   onAction,
 }: {
   room: FloorplanRoomView;
   layer: FloorplanLayer;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onToggle: () => void;
   onAction: Act;
 }) {
@@ -1327,7 +1321,7 @@ function RoomDock({
             data-slot="button"
             aria-label={t.floorplanToggleRoom(room.name)}
             aria-pressed={on}
-            disabled={busy || !room.toggle.length}
+            disabled={room.toggle.some(action => isBusy(action.entityId)) || !room.toggle.length}
             className={cn(
               "grid size-11 shrink-0 place-items-center rounded-full border bg-muted text-muted-foreground outline-none transition-[background-color,color,box-shadow,scale] duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-50",
               on &&
@@ -1359,7 +1353,7 @@ function RoomDock({
               type="button"
               data-slot="button"
               data-scene={scene.id}
-              disabled={busy}
+              disabled={isBusy(scene.action.entityId)}
               className="min-h-9 rounded-full border bg-muted px-3 text-xs font-medium outline-none transition-[background-color,scale] duration-150 hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:opacity-60"
               onClick={() => onAction(scene.action)}
             >
@@ -1384,12 +1378,12 @@ function RoomDock({
 function Marker({
   marker,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   marker: FloorplanMarkerView;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
 }) {
   const t = messages(language);
@@ -1447,7 +1441,7 @@ function Marker({
       aria-label={action.label}
       aria-pressed={marker.active}
       title={marker.name}
-      disabled={busy}
+      disabled={isBusy(action.entityId)}
       className={cn(
         className,
         "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",

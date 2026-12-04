@@ -30,7 +30,7 @@ import { cn } from "cn";
 type ActionProps = {
   language: string;
   onAction: (action: ServiceAction) => void;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
 };
 
 type StatusProps = {
@@ -94,7 +94,7 @@ function HomeCard({
   view,
   language,
   onAction,
-  busy,
+  isBusy,
   hass,
   security,
   vacuum,
@@ -120,7 +120,7 @@ function HomeCard({
         <RoomsSection
           view={view}
           hass={hass}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
         />
       );
@@ -144,7 +144,7 @@ function HomeCard({
                         id={`${id}-${index}`}
                         aria-label={entity.name}
                         checked={entity.on}
-                        disabled={busy || !entity.available}
+                        disabled={isBusy(entity.action.entityId) || !entity.available}
                         onCheckedChange={() =>
                           entity.action && onAction(entity.action)
                         }
@@ -172,7 +172,7 @@ function HomeCard({
 function RoomsSection({
   view,
   hass,
-  busy,
+  isBusy,
   onAction,
 }: { view: Extract<HomeCardView, { type: "rooms" }>; hass: HassLike } & Omit<
   ActionProps,
@@ -196,7 +196,7 @@ function RoomsSection({
         rooms={rooms}
         today={today}
         language={hass.language}
-        busy={busy}
+        isBusy={isBusy}
         onAction={onAction}
       />
     </Section>

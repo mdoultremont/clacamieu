@@ -192,6 +192,7 @@ export interface FloorplanConfig {
 }
 
 export interface DashboardConfig {
+  revision?: number;
   home_cards: HomeCard[] | null;
   rooms: RoomConfig[] | null;
   security?: SecurityConfig | null;

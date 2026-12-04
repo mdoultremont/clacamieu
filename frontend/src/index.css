@@ -263,6 +263,7 @@ a {
   scrollbar-width: thin;
 }
 .panel-shell {
+  position: relative;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -496,4 +497,25 @@ a {
   --plan-glass-bottom: #161d2f;
   --plan-glass-shine: 0.1;
   --plan-daylight: transparent;
+}
+
+.energy-columns, .energy-column {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+  min-width: 0;
+}
+@media (min-width: 1024px) {
+  .page-content.energy-page { max-width: 1040px; }
+  .energy-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-content { --plan-height: max(220px, calc(100dvh - 420px)); }
+}
+.action-toast {
+  position: absolute;
+  bottom: calc(72px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  z-index: 50;
 }
