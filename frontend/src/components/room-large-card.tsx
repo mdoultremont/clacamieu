@@ -10,6 +10,7 @@ import type { ServiceAction } from "../types";
 import { co2Scale, Meter } from "./air-meter";
 import { FooterItem, RoomLightButton, RoomMarks } from "./room-card";
 import { RoomHeaterChip } from "./room-heater-chip";
+import { prefetchRoom } from "../prefetch";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 
@@ -45,6 +46,7 @@ export function RoomLargeCard({
       <RouteLink
         route={{ screen: "room", areaId: room.id }}
         aria-label={t.openRoom(room.name)}
+        onPointerDown={prefetchRoom}
         className="absolute inset-0 z-10 rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:bg-foreground/5"
       />
       <div className="tray-card flex flex-col gap-3 px-3 py-[11px]">
@@ -95,7 +97,7 @@ export function RoomLargeCard({
               <dt className="text-xs text-muted-foreground"><Co2Label text={t.co2} /></dt>
               <dd
                 className={cn(
-                  "text-[0.9375rem] font-semibold tracking-tight tabular-nums",
+                  "text-[0.9375rem] font-semibold tabular-nums",
                   levelText[co2.level],
                 )}
               >

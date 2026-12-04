@@ -107,7 +107,7 @@ export function useCycles(
       active = false;
       stop();
     };
-  }, [key]);
+  }, [key, hass.callWS]);
   const liveKey = powerIds
     .map((id) => `${id}=${hass.states[id]?.last_changed}`)
     .join();

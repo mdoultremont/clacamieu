@@ -327,7 +327,7 @@ function EnergyBreakdown({
           language={language}
         />
       )}
-      {view.configured && view.source === "devices" && (
+      {view.kwh !== null && view.configured && view.source === "devices" && (
         <p className="px-4 text-xs text-muted-foreground">
           {t.energyDevicesOnly}
         </p>
@@ -470,7 +470,7 @@ export function ConsumptionChart({
                 y={16 + plotHeight * ratio}
                 textAnchor="end"
                 fill="currentColor"
-                fontSize="10"
+                fontSize="11"
               >
                 {hasData
                   ? number(ceiling * (1 - ratio))
@@ -560,7 +560,7 @@ export function ConsumptionChart({
                     textAnchor="middle"
                     fill="currentColor"
                     stroke="none"
-                    fontSize="10"
+                    fontSize="11"
                   >
                     {bucket.label}
                   </text>

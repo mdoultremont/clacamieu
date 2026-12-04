@@ -84,7 +84,7 @@ export interface RoomView {
   air: "good" | "fair" | "poor" | null;
   /** The room's comfort in words, such as "Comfortable". */
   comfort: string | null;
-  /** The weather entity's temperature, such as "8,2°C". */
+  /** The weather entity's temperature, such as "8,2°". */
   outdoor: string | null;
   /** Lights, devices, and sensors list every element in saved order, hidden ones included. */
   lights: RoomLight[];
@@ -232,6 +232,7 @@ export function buildRoomView(
       numeric(weather?.attributes.temperature),
       hass.language,
       weather?.attributes.temperature_unit ?? "°C",
+      true,
     ),
     lights: inSavedOrder(
       orderedLights.map((entity) => {

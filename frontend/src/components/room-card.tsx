@@ -4,6 +4,7 @@ import {
   Droplet,
   Lightbulb,
   LightbulbOff,
+  Power,
   Wind,
   WifiOff,
   Zap,
@@ -22,6 +23,7 @@ import {
 import type { ServiceAction } from "../types";
 import { areaIcon } from "./area-icon";
 import { RoomHeaterChip } from "./room-heater-chip";
+import { prefetchRoom } from "../prefetch";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 
@@ -44,6 +46,7 @@ export function RoomCard({
       <RouteLink
         route={{ screen: "room", areaId: room.id }}
         aria-label={t.openRoom(room.name)}
+        onPointerDown={prefetchRoom}
         className="absolute inset-0 z-10 rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:bg-foreground/5"
       />
       <div className="tray-card flex flex-1 flex-col gap-2 p-3">
@@ -125,6 +128,20 @@ export function RoomLightButton({
         <Icon className="size-[1.125rem]" />
       ) : (
         <LightbulbOff className="size-[1.125rem]" />
+      )}
+      {lighting.available && (
+        <span
+          data-light-cue
+          aria-hidden
+          className={cn(
+            "absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full border border-card",
+            lighting.on
+              ? "bg-glow-foreground text-glow"
+              : "bg-muted-foreground text-card",
+          )}
+        >
+          <Power className="size-2" strokeWidth={3.5} />
+        </span>
       )}
     </button>
   );

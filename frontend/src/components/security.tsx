@@ -13,7 +13,6 @@ import {
 import {
   lazy,
   Suspense,
-  useEffect,
   useId,
   useMemo,
   useRef,
@@ -31,6 +30,7 @@ import { navigate } from "../navigation";
 import { Tray, trayLine } from "./tray";
 import { messages, type Messages } from "../i18n";
 import { useActivity } from "../use-activity";
+import { useCameraSnapshot } from "../use-camera-snapshot";
 import type { SecuritySensorGroup, SecurityView } from "../security-view";
 import type { HassLike } from "../types";
 import { AlarmModes } from "./alarm-modes";
@@ -244,41 +244,11 @@ function CameraStill({
   onOpen: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const delay = useRef(10_000);
-  const reschedule = useRef<() => void>(() => {});
-  const [refresh, setRefresh] = useState(() => Date.now());
-  const [loaded, setLoaded] = useState(false);
-  const [failedSource, setFailedSource] = useState<string | null>(null);
-  useEffect(() => {
-    let visible = false;
-    let timer: number | undefined;
-    const schedule = (refreshNow: boolean) => {
-      window.clearTimeout(timer);
-      if (!visible || document.visibilityState === "hidden") return;
-      if (refreshNow) setRefresh(Date.now());
-      timer = window.setTimeout(() => setRefresh(Date.now()), delay.current);
-    };
-    reschedule.current = () => schedule(false);
-    const updateVisibility = () => schedule(true);
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      schedule(true);
-    });
-    observer.observe(button.current!);
-    document.addEventListener("visibilitychange", updateVisibility);
-    return () => {
-      window.clearTimeout(timer);
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", updateVisibility);
-    };
-  }, []);
-  const source = camera.picture
-    ? (hass.hassUrl?.(camera.picture) ?? camera.picture)
-    : null;
-  const image = source
-    ? `${source}${source.includes("?") ? "&" : "?"}_clacamieu=${refresh}`
-    : null;
-  const unavailable = !image || failedSource !== null;
+  const { src, loaded, unavailable, onLoad, onError } = useCameraSnapshot(
+    camera.picture,
+    button,
+    (path) => hass.hassUrl?.(path) ?? path,
+  );
   return (
     <Tray
       info={!unavailable && <span className="truncate">{camera.name}</span>}
@@ -290,23 +260,13 @@ function CameraStill({
         onClick={onOpen}
         className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${unavailable ? "min-h-12 gap-3 px-4 py-2 text-left" : "aspect-video justify-center text-muted-foreground"}`}
       >
-        {image && failedSource !== image && (
+        {src && !unavailable && (
           <img
-            src={image}
+            src={src}
             alt=""
-            className={`absolute inset-0 h-full w-full object-cover ${loaded && !unavailable ? "" : "opacity-0"}`}
-            onLoad={() => {
-              delay.current = 10_000;
-              reschedule.current();
-              setLoaded(true);
-              setFailedSource(null);
-            }}
-            onError={() => {
-              delay.current = delay.current === 10_000 ? 30_000 : 60_000;
-              reschedule.current();
-              setLoaded(false);
-              setFailedSource(image);
-            }}
+            className={`absolute inset-0 h-full w-full object-cover ${loaded ? "" : "opacity-0"}`}
+            onLoad={onLoad}
+            onError={onError}
           />
         )}
         {unavailable ? (

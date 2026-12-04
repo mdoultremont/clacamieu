@@ -38,6 +38,6 @@ export function useClimateHistory(
       active = false;
       stop();
     };
-  }, [key]);
+  }, [key, hass.callWS]);
   return history;
 }

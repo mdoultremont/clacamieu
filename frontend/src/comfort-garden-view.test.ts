@@ -110,6 +110,32 @@ describe("comfort climate", () => {
       }).temperature,
     ).toBe("24,0°");
   });
+  it("converts mixed units to the system unit before averaging", () => {
+    const hass = climateFixture();
+    hass.config = { unit_system: { temperature: "°C" } };
+    addSensor(hass, "sensor.a_temperature", "20", "room_a", {
+      device_class: "temperature",
+      unit_of_measurement: "°C",
+    });
+    addSensor(hass, "sensor.b_temperature", "68", "room_b", {
+      device_class: "temperature",
+      unit_of_measurement: "°F",
+    });
+    addSensor(hass, "sensor.b_climate_dew_point", "50", "room_b", {
+      unit_of_measurement: "°F",
+    });
+    const view = buildComfortView(hass, automatic);
+    expect(view.temperature).toBe("20,0°");
+    expect(view.rooms.map((room) => room.temperature)).toEqual([20, 20]);
+    expect(view.rooms[1]).toMatchObject({
+      temperatureUnit: "°C",
+      dewPoint: 10,
+      dewPointUnit: "°C",
+    });
+    // Without a system unit, the first room's unit is the common one.
+    delete hass.config;
+    expect(buildComfortView(hass, automatic).temperature).toBe("20,0°");
+  });
   it.each([
     ["39.9", "Sec", false],
     ["40", "Confortable", false],

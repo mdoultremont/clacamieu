@@ -313,6 +313,49 @@ describe("energy screen and loading", () => {
     expect(container.textContent).not.toContain("€");
   });
 
+  it("keeps the statistics on screen when a refresh fails", async () => {
+    await mount();
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (message.type === "recorder/statistics_during_period")
+        throw new Error("Offline");
+      return original(message);
+    });
+    await act(async () => vi.advanceTimersByTime(300_000));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("2 kWh");
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (message.type === "energy/get_prefs") throw new Error("Offline");
+      return original(message);
+    });
+    await act(async () => vi.advanceTimersByTime(300_000));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("2 kWh");
+  });
+  it("leaves out the devices-only note while the period has nothing recorded", async () => {
+    const note = "No grid meter";
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    const withStatistics = (statistics: (message: Message) => unknown) =>
+      vi.mocked(hass.callWS).mockImplementation(async (message) =>
+        message.type === "energy/get_prefs"
+          ? {
+              energy_sources: [],
+              device_consumption: [{ stat_consumption: "external:grid" }],
+            }
+          : message.type === "recorder/statistics_during_period"
+            ? statistics(message)
+            : original(message),
+      );
+    withStatistics(original);
+    await mount();
+    expect(container.textContent).toContain(note);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    withStatistics(() => ({}));
+    await mount();
+    expect(container.querySelector("[data-energy-nothing]")).not.toBeNull();
+    expect(container.textContent).not.toContain(note);
+  });
   it("offers retry after a statistics failure", async () => {
     const original = hass.callWS;
     hass.callWS = vi.fn().mockImplementation(async (message) => {

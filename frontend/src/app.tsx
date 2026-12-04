@@ -28,6 +28,7 @@ import {
   routePath,
 } from "./navigation";
 import { parseDashboardConfig } from "./dashboard-config";
+import { loadRoom } from "./prefetch";
 import { pruneMissingFloorplanAreas } from "./floorplan-limits";
 import { buildHomeView } from "./home-view";
 import { buildRoomLighting, lightingControllers } from "./room-lighting";
@@ -35,10 +36,6 @@ import { browserLanguage, hasLocale, loadLocale, messages } from "./i18n";
 import type { ClacamieuPanel, PanelStore } from "./panel";
 import type { DashboardConfig, ServiceAction } from "./types";
 
-const loadRoom = () =>
-  import("./components/room").then((module) => ({
-    default: module.RoomScreen,
-  }));
 const loadRooms = () =>
   import("./components/rooms").then((module) => ({ default: module.Rooms }));
 const Rooms = lazy(loadRooms);
@@ -118,6 +115,21 @@ export function App(props: { store: PanelStore; host: ClacamieuPanel }) {
   if (failure) throw failure;
   return ready ? <Maison {...props} /> : (
     <div className="loading" role="status" aria-busy="true">…</div>
+  );
+}
+
+/** Stands in for a screen while its code downloads, in the shape of its trays. */
+function ScreenSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-busy="true" className="skeleton flex flex-col gap-3">
+      <span className="sr-only">{label}</span>
+      <div aria-hidden className="h-7 w-32 rounded-md bg-muted" />
+      {[5.5, 9, 5.5].map((height, index) => (
+        <div key={index} aria-hidden className="tray">
+          <div className="tray-card" style={{ height: `${height}rem` }} />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -226,7 +238,7 @@ function Maison({
     }).connection;
     if (connection?.saveData) return;
     const timer = window.setTimeout(() => {
-      for (const load of [loadRooms, loadSecurity])
+      for (const load of [loadRooms, loadSecurity, loadRoom])
         void load().catch(() => {});
     }, 2000);
     return () => window.clearTimeout(timer);
@@ -462,7 +474,13 @@ function Maison({
       {route.screen === "configuration" &&
       hass.user.is_admin &&
       configLoaded ? (
-        <Suspense fallback={<div role="status">{t.loadingScreen}</div>}>
+        <Suspense
+          fallback={
+            <div className="page-content">
+              <ScreenSkeleton label={t.loadingScreen} />
+            </div>
+          }
+        >
           <Configuration
             key={draftKey}
             hass={hass}
@@ -510,11 +528,7 @@ function Maison({
               )}
               <ErrorBoundary key={`${path}:${draftKey}`} inline language={() => hass.language}>
                 <Suspense
-                  fallback={
-                    <p role="status" className="px-1 text-muted-foreground">
-                      {t.loadingScreen}
-                    </p>
-                  }
+                  fallback={<ScreenSkeleton label={t.loadingScreen} />}
                 >
                   {route.screen === "configuration" ? (
                     <header>

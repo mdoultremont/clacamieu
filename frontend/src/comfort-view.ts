@@ -40,7 +40,7 @@ export function buildComfortView(
 ): ComfortView {
   const t = messages(hass.language);
   const index = hassIndex(hass);
-  const rooms = resolveDashboardConfig(hass, config).rooms.flatMap(
+  const measured = resolveDashboardConfig(hass, config).rooms.flatMap(
     (room): ComfortRoom[] => {
       const area = hass.areas[room.area_id];
       if (!area || isOutdoorArea(area, hass.floors)) return [];
@@ -78,6 +78,26 @@ export function buildComfortView(
       ];
     },
   );
+  // Rooms can report in different units; the page compares them in one.
+  const temperatureUnit =
+    hass.config?.unit_system?.temperature ??
+    measured.find((room) => room.temperature !== null)?.temperatureUnit ??
+    "°C";
+  const rooms = measured.map((room) => ({
+    ...room,
+    temperature: convertTemperature(
+      room.temperature,
+      room.temperatureUnit,
+      temperatureUnit,
+    ),
+    temperatureUnit,
+    dewPoint: convertTemperature(
+      room.dewPoint,
+      room.dewPointUnit,
+      temperatureUnit,
+    ),
+    dewPointUnit: temperatureUnit,
+  }));
   const average = (key: "temperature" | "humidity") => {
     const values = rooms.flatMap((room) =>
       room[key] === null ? [] : [room[key]],
@@ -86,8 +106,6 @@ export function buildComfortView(
       ? values.reduce((sum, value) => sum + value, 0) / values.length
       : null;
   };
-  const temperatureUnit =
-    rooms.find((room) => room.temperature !== null)?.temperatureUnit ?? "°C";
   return {
     temperature: formatClimate(
       average("temperature"),
@@ -98,6 +116,18 @@ export function buildComfortView(
     humidity: formatClimate(average("humidity"), hass.language, "%"),
     rooms,
   };
+}
+
+/** A temperature in another unit; other units pass through unchanged. */
+export function convertTemperature(
+  value: number | null,
+  from: string,
+  to: string,
+): number | null {
+  if (value === null || from === to) return value;
+  if (from === "°F" && to === "°C") return ((value - 32) * 5) / 9;
+  if (from === "°C" && to === "°F") return (value * 9) / 5 + 32;
+  return value;
 }
 
 export function sortComfortRooms(

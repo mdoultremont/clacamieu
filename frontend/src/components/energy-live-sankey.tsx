@@ -87,7 +87,7 @@ export function EnergyLiveSankey({
       .join(" · ");
     const suffix = !wide && branch.plugs.length > 1 ? ` +${branch.plugs.length - 1}` : "";
     const detail = plugs + suffix;
-    if (!wide && detail.length * 6.51 > cardWidth - 20) return `+${branch.plugs.length}`;
+    if (!wide && detail.length * 6.82 > cardWidth - 20) return `+${branch.plugs.length}`;
     return detail;
   };
 
@@ -130,7 +130,7 @@ export function EnergyLiveSankey({
       band: bands[index],
       path: `M ${rootRight} ${from} C ${middle} ${from}, ${middle} ${to}, ${cardX} ${to}`,
       name: fit(label(branch), nameWidth, 12),
-      detail: fit(detail(branch), Math.max(0, cardWidth - 20), 10.5),
+      detail: fit(detail(branch), Math.max(0, cardWidth - 20), 11),
     };
   });
 
@@ -162,14 +162,7 @@ export function EnergyLiveSankey({
           <h2 id={id} className="truncate font-medium">
             {title}
           </h2>
-          <span
-            className="shrink-0 rounded-full border px-2 py-0.5 text-xs tabular-nums"
-            style={{
-              background: "var(--secondary)",
-              borderColor: "var(--border)",
-              color: "var(--muted-foreground)",
-            }}
-          >
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {pill}
           </span>
         </div>
@@ -212,7 +205,7 @@ export function EnergyLiveSankey({
                 x={2 + rootWidth / 2}
                 y={height / 2 - 7}
                 textAnchor="middle"
-                fontSize={wide ? 11 : 10.5}
+                fontSize={11}
                 fill="var(--muted-foreground)"
               >
                 {t.energyLiveRoot[view.source]}
@@ -288,7 +281,7 @@ export function EnergyLiveSankey({
                       <text
                         x={cardX + 11}
                         y={y + 38}
-                        fontSize={10.5}
+                        fontSize={11}
                         fill="var(--muted-foreground)"
                       >
                         {detail}

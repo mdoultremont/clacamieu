@@ -249,13 +249,13 @@ describe("Room page heating section", () => {
     portal = document.createElement("div");
     document.body.append(container, portal);
     root = createRoot(container);
-    const render = () =>
+    const render = (next = hass) =>
       act(async () =>
         root.render(
           <PortalContainerContext value={portal}>
             <Room
-              view={buildRoomView(hass, config, "clara")!}
-              hass={hass}
+              view={buildRoomView(next, config, "clara")!}
+              hass={next}
               now={new Date()}
               lighting={null}
               language="fr"
@@ -274,11 +274,18 @@ describe("Room page heating section", () => {
   }
   const temperatures = (onAction: ReturnType<typeof vi.fn>) =>
     onAction.mock.calls.map(([action]) => action.data.temperature);
-  const report = (hass: HassLike, temperature: number) => {
+  // Home Assistant hands over a new object on every state change.
+  const report = (hass: HassLike, temperature: number): HassLike => {
     const valve = hass.states["climate.clara_trv"];
-    hass.states["climate.clara_trv"] = {
-      ...valve,
-      attributes: { ...valve.attributes, temperature },
+    return {
+      ...hass,
+      states: {
+        ...hass.states,
+        "climate.clara_trv": {
+          ...valve,
+          attributes: { ...valve.attributes, temperature },
+        },
+      },
     };
   };
 
@@ -316,8 +323,7 @@ describe("Room page heating section", () => {
       vi.advanceTimersByTime(350);
     });
     // Someone turned the valve by hand while the commit was on its way.
-    report(hass, 21);
-    await render();
+    await render(report(hass, 21));
     expect(container.textContent).toContain("21°");
     await act(async () => raise.click());
     await act(async () => {

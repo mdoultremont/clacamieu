@@ -107,6 +107,17 @@ describe("Plus climate pages", () => {
       panel.shadowRoot!.querySelector('[data-slot="comfort-headline"]')
         ?.textContent,
     ).toBe("1,500 ppm");
+    // No room measures a dew point: one message stands in for the cards.
+    await click(panel, "Dew point");
+    expect(
+      panel.shadowRoot!.querySelector("[data-comfort-empty]")?.textContent,
+    ).toBe(
+      "No room measures the dew point" +
+        "Rooms appear here once a sensor reports it.",
+    );
+    expect(
+      panel.shadowRoot!.querySelector('a[href="/clacamieu/pieces/room"]'),
+    ).toBeNull();
     expect(
       panel.shadowRoot!.querySelector('nav button[aria-current="page"]')
         ?.textContent,

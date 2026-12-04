@@ -36,6 +36,13 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
   }, [period, timeZone]);
   useEffect(() => {
     let generation = 0;
+    // A failed refresh keeps the statistics already shown for this period.
+    const fail = () =>
+      setState((current) =>
+        current.status === "ready" && current.period === period
+          ? current
+          : { status: "error" },
+      );
     async function load() {
       const requestId = ++generation;
       const source = latestHass.current;
@@ -46,7 +53,7 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
         // Home Assistant answers "not_found" until energy is set up. Anything
         // else is a failed request, which a retry can fix.
         if ((reason as { code?: unknown } | null)?.code !== "not_found") {
-          if (requestId === generation) setState({ status: "error" });
+          if (requestId === generation) fail();
           return;
         }
         prefs = null;
@@ -117,7 +124,7 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
             now,
           });
       } catch {
-        if (requestId === generation) setState({ status: "error" });
+        if (requestId === generation) fail();
       }
     }
 

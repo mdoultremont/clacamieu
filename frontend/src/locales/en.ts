@@ -304,6 +304,12 @@ export const en = {
   allRooms: "All",
   comfortFilter: "Room climate value",
   dewPoint: "Dew point",
+  comfortNoReading: {
+    co2: "No room measures CO₂",
+    humidity: "No room measures humidity",
+    dewPoint: "No room measures the dew point",
+  },
+  comfortNoReadingDetail: "Rooms appear here once a sensor reports it.",
   highHumidity: "High humidity",
   highCo2: "High CO₂",
   forecast: "5-day forecast",

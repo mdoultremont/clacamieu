@@ -360,9 +360,11 @@ describe("security controls", () => {
       document.dispatchEvent(new Event("visibilitychange")),
     );
     expect(image.src).not.toBe(refreshed);
+    // A missed refresh keeps the picture that loaded, and waits longer.
     await act(async () => image.dispatchEvent(new Event("error")));
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.textContent).toContain("Unavailable");
+    image = container.querySelector("img")!;
+    expect(image.src).toBe(initial);
+    expect(container.textContent).not.toContain("Unavailable");
     await act(async () =>
       container
         .querySelector<HTMLButtonElement>('[aria-label="Entry camera"]')!
@@ -370,9 +372,21 @@ describe("security controls", () => {
     );
     expect(onMoreInfo).toHaveBeenCalledOnce();
     await act(async () => vi.advanceTimersByTime(10_000));
+    expect(image.src).toBe(initial);
+    await act(async () => vi.advanceTimersByTime(20_000));
+    expect(image.src).not.toBe(initial);
+  });
+  it("shows a camera as unavailable when its first picture fails, then tries again", async () => {
+    vi.useFakeTimers();
+    await mount(fixture());
+    await act(async () =>
+      container.querySelector("img")!.dispatchEvent(new Event("error")),
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("Unavailable");
+    await act(async () => vi.advanceTimersByTime(10_000));
     expect(container.querySelector("img")).toBeNull();
     await act(async () => vi.advanceTimersByTime(20_000));
-    image = container.querySelector("img")!;
-    expect(image).not.toBeNull();
+    expect(container.querySelector("img")).not.toBeNull();
   });
 });

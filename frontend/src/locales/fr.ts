@@ -309,6 +309,13 @@ export const fr: Messages = {
   allRooms: "Toutes",
   comfortFilter: "Valeur du climat par pièce",
   dewPoint: "Point de rosée",
+  comfortNoReading: {
+    co2: "Aucune pièce ne mesure le CO₂",
+    humidity: "Aucune pièce ne mesure l’humidité",
+    dewPoint: "Aucune pièce ne mesure le point de rosée",
+  },
+  comfortNoReadingDetail:
+    "Les pièces apparaîtront ici dès qu’un capteur le mesurera.",
   highHumidity: "Humidité élevée",
   highCo2: "CO₂ élevé",
   forecast: "Prévisions sur 5 jours",
@@ -371,7 +378,7 @@ export const fr: Messages = {
   air: "Air",
   roomsToAirOut: (count) =>
     `${count} pièce${count === 1 ? "" : "s"} à aérer`,
-  airOutAdvice: "Ouvre une fenêtre dix minutes.",
+  airOutAdvice: "Ouvrez une fenêtre dix minutes.",
   cleaningProgress: (percent) => `${percent} % nettoyé`,
   maintenance: "Entretien",
   lastCleaned: (date) => `Dernier passage ${date}`,

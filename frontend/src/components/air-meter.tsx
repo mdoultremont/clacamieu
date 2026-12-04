@@ -71,7 +71,7 @@ export function Meter({
               key={zone.until}
               className={cn(
                 "h-full rounded-full transition-opacity",
-                zone === active ? "opacity-100" : "opacity-30",
+                zone === active ? "opacity-100" : "opacity-30 dark:opacity-45",
                 levelClass[zone.level],
               )}
               style={{ flexGrow: width }}

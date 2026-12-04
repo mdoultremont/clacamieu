@@ -359,6 +359,22 @@ a {
     padding-top: 36px;
   }
 }
+/* Held back so a chunk that is already cached never flashes a skeleton. */
+.skeleton {
+  animation:
+    skeleton-in 0.2s 0.15s both,
+    skeleton-pulse 1.6s 0.35s ease-in-out infinite;
+}
+@keyframes skeleton-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
 @keyframes cycle-pulse {
   0% {
     box-shadow: 0 0 0 0 color-mix(in oklab, var(--running) 55%, transparent);

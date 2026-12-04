@@ -7,7 +7,7 @@ import { Button } from "./ui/button";
 export function isChunkLoadError(error: unknown): boolean {
   return (
     error instanceof Error &&
-    /dynamically imported module|importing a module script failed|unable to preload|failed to fetch/i.test(
+    /dynamically imported module|importing a module script failed|unable to preload/i.test(
       error.message,
     )
   );

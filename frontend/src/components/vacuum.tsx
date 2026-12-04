@@ -21,7 +21,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { cn } from "cn";
 import { energyTimeZone } from "../energy-view";
@@ -32,6 +31,7 @@ import type {
   ServiceAction,
   VacuumSection,
 } from "../types";
+import { useCameraSnapshot } from "../use-camera-snapshot";
 import { useMapZoom } from "../use-map-zoom";
 import { useRoomHistory } from "../use-room-history";
 import {
@@ -334,7 +334,7 @@ export function Vacuum({
                         <dt className="text-xs text-pretty text-muted-foreground">
                           {stat.name}
                         </dt>
-                        <dd className="text-lg font-semibold tracking-tight text-pretty tabular-nums">
+                        <dd className="text-lg font-semibold text-pretty tabular-nums">
                           {stat.value}
                         </dd>
                       </div>
@@ -741,52 +741,22 @@ function TaskList({ view, language }: { view: VacuumView; language: string }) {
   );
 }
 
-/** Reloads the camera picture every ten seconds while it is on screen. */
-function useCameraPicture(
-  camera: NonNullable<VacuumView["camera"]>,
-  ref: RefObject<HTMLElement | null>,
-) {
-  const [stamp, setStamp] = useState(Date.now());
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    let visible = false;
-    let timer: number | undefined;
-    const refresh = () => {
-      setFailed(false);
-      setStamp(Date.now());
-    };
-    const schedule = () => {
-      window.clearInterval(timer);
-      if (visible && document.visibilityState === "visible") {
-        refresh();
-        timer = window.setInterval(refresh, 10_000);
-      }
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      schedule();
-    });
-    observer.observe(element);
-    document.addEventListener("visibilitychange", schedule);
-    return () => {
-      observer.disconnect();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", schedule);
-    };
-  }, [camera.id]);
-  const src = camera.picture
-    ? `${camera.picture}${camera.picture.includes("?") ? "&" : "?"}_maison=${stamp}`
-    : null;
-  return { src: failed ? null : src, onError: () => setFailed(true) };
-}
-
-function MapUnavailable({ language }: { language: string }) {
+/** Holds the map's place while its first picture loads. */
+function MapUnavailable({
+  language,
+  loading,
+}: {
+  language: string;
+  loading: boolean;
+}) {
   return (
     <span className="flex min-h-40 items-center justify-center gap-2 p-4 text-sm text-muted-foreground">
-      <MapPin className="size-4 shrink-0" />
-      {messages(language).vacuumMapUnavailable}
+      {!loading && (
+        <>
+          <MapPin className="size-4 shrink-0" />
+          {messages(language).vacuumMapUnavailable}
+        </>
+      )}
     </span>
   );
 }
@@ -802,7 +772,7 @@ function PlainMap({
 }) {
   const t = messages(language);
   const ref = useRef<HTMLButtonElement>(null);
-  const picture = useCameraPicture(camera, ref);
+  const picture = useCameraSnapshot(camera.picture, ref);
   return (
     <Section title={t.vacuumMap}>
       <Tray>
@@ -813,15 +783,16 @@ function PlainMap({
           onClick={() => onMoreInfo(camera.id)}
           aria-label={t.vacuumMap}
         >
-          {picture.src ? (
+          {picture.src && !picture.unavailable ? (
             <img
               src={picture.src}
               alt={t.vacuumMap}
               className="max-h-80 w-full object-contain"
+              onLoad={picture.onLoad}
               onError={picture.onError}
             />
           ) : (
-            <MapUnavailable language={language} />
+            <MapUnavailable language={language} loading={!picture.unavailable} />
           )}
         </button>
       </Tray>
@@ -842,8 +813,8 @@ function RoomMap({
 }) {
   const t = messages(language);
   const ref = useRef<HTMLDivElement>(null);
-  const picture = useCameraPicture(camera, ref);
-  const zoom = useMapZoom(ref, picture.src !== null);
+  const picture = useCameraSnapshot(camera.picture, ref);
+  const zoom = useMapZoom(ref, picture.src !== null && !picture.unavailable);
   const [size, setSize] = useState<NaturalSize | null>(null);
   return (
     <Tray>
@@ -852,7 +823,7 @@ function RoomMap({
         className="tray-card relative overflow-hidden select-none"
         style={{ touchAction: zoom.scale > 1 ? "none" : "pan-y" }}
       >
-        {picture.src ? (
+        {picture.src && !picture.unavailable ? (
           <div
             className="relative origin-top-left"
             style={{
@@ -866,6 +837,7 @@ function RoomMap({
               className="block w-full"
               onError={picture.onError}
               onLoad={(event) => {
+                picture.onLoad();
                 const { naturalWidth: width, naturalHeight: height } =
                   event.currentTarget;
                 setSize((current) =>
@@ -878,7 +850,7 @@ function RoomMap({
             {size && children(size, zoom.scale)}
           </div>
         ) : (
-          <MapUnavailable language={language} />
+          <MapUnavailable language={language} loading={!picture.unavailable} />
         )}
       </div>
     </Tray>

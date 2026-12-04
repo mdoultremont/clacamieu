@@ -93,6 +93,8 @@ describe("root error boundary", () => {
     ])
       expect(isChunkLoadError(new TypeError(message))).toBe(true);
     expect(isChunkLoadError(new Error("boom"))).toBe(false);
+    // A failed data request is not a failed download: Retry can fix it.
+    expect(isChunkLoadError(new TypeError("Failed to fetch"))).toBe(false);
     expect(isChunkLoadError("Failed to fetch")).toBe(false);
   });
   it("renders its children untouched when nothing throws", async () => {

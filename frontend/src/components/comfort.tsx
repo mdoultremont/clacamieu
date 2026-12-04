@@ -42,6 +42,12 @@ export function Comfort({
     { key: "humidity", label: t.humidity },
     { key: "dewPoint", label: t.dewPoint },
   ] as const;
+  // A reading no room measures gets one message, not a card per room.
+  const missing =
+    filter !== "all" &&
+    view.rooms.length > 0 &&
+    view.rooms.every((room) => room[filter] === null);
+  const rooms = missing ? [] : sortComfortRooms(view.rooms, filter);
   return (
     <>
       <header className="space-y-2">
@@ -66,7 +72,19 @@ export function Comfort({
         ))}
       </Segmented>
       <section aria-label={t.rooms} className="flex flex-col gap-2">
-        {sortComfortRooms(view.rooms, filter).map((room) => {
+        {missing && (
+          <Tray>
+            <div data-comfort-empty className="tray-card px-4 py-3">
+              <h2 className="font-medium">
+                <Co2Label text={t.comfortNoReading[filter]} />
+              </h2>
+              <p className="text-sm text-pretty text-muted-foreground">
+                {t.comfortNoReadingDetail}
+              </p>
+            </div>
+          </Tray>
+        )}
+        {rooms.map((room) => {
           const temperature = formatClimate(
             room.temperature,
             language,
@@ -178,12 +196,12 @@ function MeterRow({
   meter: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[4.5rem_1fr_4.5rem] items-center gap-3 text-sm">
+    <div className="grid grid-cols-[4.5rem_1fr_minmax(4.5rem,auto)] items-center gap-3 text-sm">
       <span className="text-muted-foreground">{label}</span>
       {meter}
       <span
         className={cn(
-          "text-right tabular-nums",
+          "text-right whitespace-nowrap tabular-nums",
           alert ? "font-medium text-air-poor" : "text-muted-foreground",
         )}
       >
