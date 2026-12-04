@@ -1,0 +1,244 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Room } from "./components/room";
+import { RoomCard } from "./components/room-card";
+import { PortalContainerContext } from "./portal-container";
+import { buildRoomCards, buildRoomFooter } from "./room-card";
+import { buildRoomView } from "./room-view";
+import type { DashboardConfig, HassEntity, HassLike } from "./types";
+
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let container: HTMLDivElement;
+let portal: HTMLDivElement;
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await act(async () => root?.unmount());
+  container?.remove();
+  portal?.remove();
+});
+
+function fixture(): HassLike {
+  const states: HassLike["states"] = {};
+  const entities: HassLike["entities"] = {};
+  const add = (
+    id: string,
+    state: string,
+    attributes: HassEntity["attributes"],
+    device: string,
+  ) => {
+    states[id] = {
+      entity_id: id,
+      state,
+      attributes,
+      last_changed: "",
+      last_updated: "",
+      context: { id: "test", parent_id: null, user_id: null },
+    };
+    entities[id] = { entity_id: id, device_id: device };
+  };
+  add(
+    "sensor.clara_temp",
+    "18.4",
+    { device_class: "temperature", unit_of_measurement: "°C" },
+    "room_sensor",
+  );
+  add(
+    "climate.clara_trv",
+    "heat",
+    {
+      friendly_name: "Thermostat Clara",
+      current_temperature: 17.0,
+      temperature: 18.0,
+      hvac_modes: ["off", "heat"],
+      hvac_action: "heating",
+      preset_mode: "none",
+      preset_modes: ["home", "away", "none"],
+      min_temp: 5,
+      max_temp: 35,
+    },
+    "trv",
+  );
+  return {
+    states,
+    entities,
+    devices: {
+      room_sensor: {
+        id: "room_sensor",
+        area_id: "clara",
+        name: "Sensor",
+        name_by_user: null,
+      },
+      trv: { id: "trv", area_id: "clara", name: "TRV", name_by_user: null },
+    },
+    areas: {
+      clara: { area_id: "clara", name: "Chambre Clara", icon: null },
+    },
+    panels: {},
+    language: "fr",
+    user: { id: "u1", name: "User", is_admin: true },
+    callWS: vi.fn(async () => ({})) as HassLike["callWS"],
+    callService: vi.fn(),
+  };
+}
+
+const config: DashboardConfig = { home_cards: null, rooms: null };
+
+describe("RoomCard heating chip and drawer", () => {
+  it("opens the heating drawer, accumulates rapid taps into one debounced call, and switches modes", async () => {
+    vi.useFakeTimers();
+    const hass = fixture();
+    const [card] = buildRoomCards(hass, config, new Set());
+    const onAction = vi.fn(async () => true);
+
+    container = document.createElement("div");
+    portal = document.createElement("div");
+    document.body.append(container, portal);
+    root = createRoot(container);
+
+    await act(async () =>
+      root.render(
+        <PortalContainerContext value={portal}>
+          <RoomCard
+            room={card}
+            today={null}
+            language="fr"
+            busy={false}
+            onAction={onAction}
+          />
+        </PortalContainerContext>,
+      ),
+    );
+
+    const chip = container.querySelector(
+      'button[aria-label^="Régler le chauffage dans Chambre Clara"]',
+    ) as HTMLButtonElement | null;
+    expect(chip).not.toBeNull();
+    expect(chip?.textContent).toContain("→ 18°");
+
+    await act(async () => chip!.click());
+
+    expect(portal.textContent).toContain("Pièce à 18,4° · Vanne à 17°");
+    const raise = portal.querySelector(
+      'button[aria-label="Monter la consigne de Thermostat Clara"]',
+    ) as HTMLButtonElement | null;
+    expect(raise).not.toBeNull();
+
+    // Three rapid taps: 18 -> 18.5 -> 19 -> 19.5, committed once after debounce.
+    await act(async () => {
+      raise!.click();
+      raise!.click();
+      raise!.click();
+    });
+    expect(portal.textContent).toContain("19,5°");
+    expect(onAction).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        domain: "climate",
+        service: "set_temperature",
+        entityId: "climate.clara_trv",
+        data: { temperature: 19.5 },
+      }),
+    );
+
+    const away = [...portal.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Absent",
+    );
+    expect(away).toBeDefined();
+    await act(async () => away!.click());
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        domain: "climate",
+        service: "set_preset_mode",
+        entityId: "climate.clara_trv",
+        data: { preset_mode: "away" },
+      }),
+    );
+  });
+
+  it("does not emit No sensors for a heater-only room", () => {
+    const hass = fixture();
+    delete hass.states["sensor.clara_temp"];
+    const [card] = buildRoomCards(hass, config, new Set());
+    expect(card.heaters).toHaveLength(1);
+    expect(buildRoomFooter(card, null, "fr")).toEqual([]);
+  });
+});
+
+describe("Room page heating section", () => {
+  it("renders the heating card with stepper, valve temp subtitle, and mode controls", async () => {
+    vi.useFakeTimers();
+    const hass = fixture();
+    const view = buildRoomView(hass, config, "clara")!;
+    const onAction = vi.fn(async () => true);
+    const onMoreInfo = vi.fn();
+
+    container = document.createElement("div");
+    portal = document.createElement("div");
+    document.body.append(container, portal);
+    root = createRoot(container);
+
+    await act(async () =>
+      root.render(
+        <PortalContainerContext value={portal}>
+          <Room
+            view={view}
+            hass={hass}
+            now={new Date()}
+            lighting={null}
+            language="fr"
+            onMoreInfo={onMoreInfo}
+            busy={false}
+            onAction={onAction}
+            error={null}
+          />
+        </PortalContainerContext>,
+      ),
+    );
+
+    expect(container.textContent).toContain("Chauffage");
+    expect(container.textContent).toContain("Thermostat Clara");
+    expect(container.textContent).toContain("Vanne à 17°");
+
+    const lower = container.querySelector(
+      'button[aria-label="Baisser la consigne de Thermostat Clara"]',
+    ) as HTMLButtonElement | null;
+    expect(lower).not.toBeNull();
+    await act(async () => {
+      lower!.click();
+      vi.advanceTimersByTime(400);
+    });
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        domain: "climate",
+        service: "set_temperature",
+        entityId: "climate.clara_trv",
+        data: { temperature: 17.5 },
+      }),
+    );
+
+    const off = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Arrêt",
+    );
+    expect(off).toBeDefined();
+    await act(async () => off!.click());
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        domain: "climate",
+        service: "set_hvac_mode",
+        entityId: "climate.clara_trv",
+        data: { hvac_mode: "off" },
+      }),
+    );
+  });
+});

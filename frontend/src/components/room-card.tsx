@@ -21,6 +21,7 @@ import {
 } from "../room-card";
 import type { ServiceAction } from "../types";
 import { areaIcon } from "./area-icon";
+import { RoomHeaterChip } from "./room-heating";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 
@@ -60,6 +61,18 @@ export function RoomCard({
           )}
         </div>
         <p className="truncate font-medium">{room.name}</p>
+        {room.heaters.length > 0 && (
+          <RoomHeaterChip
+            roomId={room.id}
+            roomName={room.name}
+            roomTemperature={room.temperature}
+            heaters={room.heaters}
+            language={language}
+            busy={busy}
+            onAction={onAction}
+            className="self-start"
+          />
+        )}
       </div>
       <RoomFooter
         items={buildRoomFooter(room, today, language)}

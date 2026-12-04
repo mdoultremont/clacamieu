@@ -3,6 +3,7 @@ import { areaHealth, buildDeviceHealth, type DeviceHealth } from "./device-healt
 import { numeric, plugReadings, resolveDashboardConfig } from "./home-view";
 import { locale, messages } from "./i18n";
 import { formatEnergy, formatWatts } from "./plug-power-view";
+import { buildRoomHeaters, type RoomHeater } from "./room-heating";
 import { airLevel, buildRoomLighting, type RoomLighting } from "./room-lighting";
 import {
   areaSensor,
@@ -38,6 +39,8 @@ export interface RoomCard {
   offline: number;
   /** The room's lowest battery, only when it runs low. */
   battery: { level: number; value: string } | null;
+  /** Climate entities (such as radiator valves) in the room. */
+  heaters: RoomHeater[];
 }
 
 export type RoomFooterKind =
@@ -55,9 +58,14 @@ export interface RoomFooterItem {
   alert: boolean;
 }
 
-/** Whether automatic Home selection shows the room: it has lights or climate. */
+/** Whether automatic Home selection shows the room: it has lights, climate, or heating. */
 export function hasHomeContent(room: RoomCard) {
-  return !!room.lighting || room.temperature !== null || room.co2 !== null;
+  return (
+    !!room.lighting ||
+    room.temperature !== null ||
+    room.co2 !== null ||
+    room.heaters.length > 0
+  );
 }
 
 /**
@@ -94,7 +102,12 @@ export function buildRoomFooter(
   }
   if (room.lightsOn) add("lights", t.roomLightsOn(room.lightsOn));
   if (!items.length && room.hasLights) add("lightsOff", t.roomLightsOff);
-  if (!items.length && room.temperature === null && !room.hasLights)
+  if (
+    !items.length &&
+    room.temperature === null &&
+    !room.hasLights &&
+    !room.heaters.length
+  )
     add("noSensors", t.noSensors);
   return items;
 }
@@ -209,6 +222,7 @@ function buildRoomCard(
       lowestBattery === null
         ? null
         : { level: lowestBattery, value: `${format(lowestBattery)} %` },
+    heaters: buildRoomHeaters(hass, area.area_id),
   };
 }
 

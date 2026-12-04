@@ -249,6 +249,21 @@ export type ServiceAction = {
   | { domain: "cover"; service: "open_cover" | "close_cover" }
   | { domain: "valve"; service: "open_valve" | "close_valve" }
   | { domain: "switch"; service: "turn_on" | "turn_off" }
+  | {
+      domain: "climate";
+      service: "set_temperature";
+      data: { temperature: number; hvac_mode?: string };
+    }
+  | {
+      domain: "climate";
+      service: "set_hvac_mode";
+      data: { hvac_mode: string };
+    }
+  | {
+      domain: "climate";
+      service: "set_preset_mode";
+      data: { preset_mode: string };
+    }
 );
 
 export type Tone = "idle" | "active" | "alert";

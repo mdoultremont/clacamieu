@@ -584,6 +584,25 @@ export const en = {
     unavailable: "Weather unavailable",
     unknown: "Weather unknown",
   },
+  heating: "Heating",
+  heatingActive: "Heating",
+  heatingIdle: "At target",
+  heatingOn: "On",
+  heatingOff: "Off",
+  heatingAway: "Away",
+  heatingTarget: "Target",
+  heatingModeLabel: "Heating mode",
+  heatingModeNormal: "Normal",
+  heatingModeAway: "Away",
+  heatingModeOff: "Off",
+  heatingRoomTemp: (temp: string) => `Room at ${temp}°`,
+  heatingValveTemp: (temp: string) => `Valve at ${temp}°`,
+  heatingRange: (min: string, max: string, step: string) =>
+    `Target ${min}° to ${max}°, in ${step}° steps`,
+  heatingControls: (room: string) => `Adjust heating in ${room}`,
+  heatingLower: (name: string) => `Lower target for ${name}`,
+  heatingRaise: (name: string) => `Raise target for ${name}`,
+  heatingOpenRoom: "Open room",
 };
 
 export type Messages = {
@@ -1183,6 +1202,25 @@ export const fr: Messages = {
     unavailable: "Météo indisponible",
     unknown: "Météo inconnue",
   },
+  heating: "Chauffage",
+  heatingActive: "Chauffe",
+  heatingIdle: "À température",
+  heatingOn: "Actif",
+  heatingOff: "Arrêt",
+  heatingAway: "Absent",
+  heatingTarget: "Consigne",
+  heatingModeLabel: "Mode de chauffage",
+  heatingModeNormal: "Normal",
+  heatingModeAway: "Absent",
+  heatingModeOff: "Arrêt",
+  heatingRoomTemp: (temp: string) => `Pièce à ${temp}°`,
+  heatingValveTemp: (temp: string) => `Vanne à ${temp}°`,
+  heatingRange: (min: string, max: string, step: string) =>
+    `Consigne de ${min}° à ${max}°, par pas de ${step}°`,
+  heatingControls: (room: string) => `Régler le chauffage dans ${room}`,
+  heatingLower: (name: string) => `Baisser la consigne de ${name}`,
+  heatingRaise: (name: string) => `Monter la consigne de ${name}`,
+  heatingOpenRoom: "Ouvrir la pièce",
 };
 
 export const messages = (language: string): Messages =>
