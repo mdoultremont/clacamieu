@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { EnergyLiveView, LiveFlowBranch } from "../energy-live-view";
-import { locale, messages } from "../i18n";
+import { messages, numberFormatter } from "../i18n";
 import { Tray } from "./tray";
 
 const roomColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"];
@@ -44,11 +44,11 @@ export function EnergyLiveSankey({
     return () => observer.disconnect();
   }, [idle]);
   const number = (value: number, digits = 0) =>
-    new Intl.NumberFormat(locale(language), {
-      maximumFractionDigits: digits,
-    }).format(value);
+    numberFormatter(language, { maximumFractionDigits: digits }).format(
+      value,
+    );
   const money = (value: number, digits: number) =>
-    new Intl.NumberFormat(locale(language), {
+    numberFormatter(language, {
       style: "currency",
       currency,
       minimumFractionDigits: Math.min(digits, 2),

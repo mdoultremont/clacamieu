@@ -1,5 +1,5 @@
 import { numeric } from "./home-view";
-import { locale, messages } from "./i18n";
+import { messages, numberFormatter } from "./i18n";
 import { entityArea } from "./room-sensors";
 import type { HassEntity, HassLike, ServiceAction } from "./types";
 
@@ -57,7 +57,7 @@ export function formatHeaterTemp(
   language: string,
 ): string | null {
   if (value === null) return null;
-  return new Intl.NumberFormat(locale(language), {
+  return numberFormatter(language, {
     minimumFractionDigits: 0,
     maximumFractionDigits: 1,
   }).format(value);

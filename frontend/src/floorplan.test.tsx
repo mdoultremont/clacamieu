@@ -898,43 +898,132 @@ describe("room labels on a measured plan", () => {
       ),
     );
   }
-  it.each([
-    ["a phone", 350, true],
-    ["a desktop", 760, false],
-  ])("keeps every room name apart on %s", async (_, width, compact) => {
-    measured(width);
+  const chip = (id: string) =>
+    container.querySelector<HTMLElement>(`[data-room-chip="${id}"]`)!;
+  const pill = (id: string) =>
+    container.querySelector<HTMLElement>(`[data-room-pill="${id}"]`);
+  /** Two quick touches on the plan, which zoom it in. */
+  const doubleTap = async () => {
+    const frame = container.querySelector<HTMLElement>(".tray-card")!;
+    for (const timeStamp of [1000, 1100])
+      for (const type of ["pointerdown", "pointerup"]) {
+        const event = new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 1,
+          pointerType: "touch",
+          clientX: 10,
+          clientY: 10,
+        });
+        Object.defineProperty(event, "timeStamp", { value: timeStamp });
+        await act(async () => {
+          frame.dispatchEvent(event);
+        });
+      }
+  };
+  it("keeps every room name apart on a desktop, without the phone's strip", async () => {
+    measured(760);
     await mount({ config: crowded() });
     expect(boxes()).toHaveLength(5);
-    expect(boxes().every((box) => box.compact === compact)).toBe(true);
-    expect(collisions(width)).toEqual([]);
+    expect(boxes().every((box) => !box.compact)).toBe(true);
+    expect(collisions(760)).toEqual([]);
     expect(container.textContent).toContain("Entrance hall");
+    expect(container.querySelector("[data-room-strip]")).toBeNull();
+    expect(container.querySelector("[data-room-dot]")).toBeNull();
   });
-  it("spells out only the selected room's state on a phone", async () => {
+  it("leaves a phone's plan to the selected room's label and a dot per other room", async () => {
+    measured(350);
+    await mount({ config: crowded() });
+    expect(boxes()).toHaveLength(1);
+    expect(boxes()[0]).toMatchObject({ id: "a", compact: true });
+    const dots = [...container.querySelectorAll<HTMLElement>("[data-room-dot]")];
+    expect(dots.map((dot) => dot.dataset.roomDot)).toEqual(["b", "c", "d", "e"]);
+    for (const dot of dots) {
+      // A dot never takes the tap meant for the room under it.
+      expect(dot.classList.contains("pointer-events-none")).toBe(true);
+      expect(dot.getAttribute("aria-hidden")).toBe("true");
+    }
+    await click(container.querySelector('[data-room="e"]')!);
+    expect(boxes().map((box) => box.id)).toEqual(["e"]);
+    expect(container.querySelector('[data-room-dot="a"]')).not.toBeNull();
+    expect(container.querySelector('[data-dock="e"]')).not.toBeNull();
+  });
+  it("offers every room as a 44 px chip in a scrolling strip under a phone's plan", async () => {
+    measured(350);
+    await mount({ config: crowded() });
+    const strip = container.querySelector<HTMLElement>("[data-room-strip]")!;
+    expect(strip.getAttribute("role")).toBe("group");
+    expect(strip.getAttribute("aria-label")).toBe("Rooms");
+    expect(strip.classList.contains("overflow-x-auto")).toBe(true);
+    const chips = [...strip.querySelectorAll<HTMLElement>("[data-room-chip]")];
+    expect(chips.map((item) => item.textContent)).toEqual([
+      "Bathroom",
+      "Toilet",
+      "Entrance hall",
+      "Storage room",
+      "Living room",
+    ]);
+    for (const item of chips) {
+      expect(item.classList.contains("min-h-11")).toBe(true);
+      expect(item.classList.contains("shrink-0")).toBe(true);
+    }
+    // The strip sits between the plan and the selected room's dock.
+    const dock = container.querySelector<HTMLElement>("[data-dock]")!;
+    expect(strip.nextElementSibling).toBe(dock);
+    expect(chip("a").getAttribute("aria-pressed")).toBe("true");
+    await click(chip("d"));
+    expect(chip("d").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("a").getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('[data-dock="d"]')).not.toBeNull();
+    expect(boxes().map((box) => box.id)).toEqual(["d"]);
+  });
+  it("selects from the strip without switching the lights", async () => {
     measured(350);
     const hass = fixture();
     await mount({ hass });
-    const pill = (id: string) =>
-      container.querySelector<HTMLElement>(`[data-room-pill="${id}"]`)!;
+    await click(chip("room-2"));
+    await click(chip("room-2"));
+    expect(hass.callService).not.toHaveBeenCalled();
+  });
+  it("spells out only the selected room's state on a phone", async () => {
+    measured(350);
+    await mount();
     // The living room is selected: its name, then its lights.
-    expect(pill("room-1").querySelectorAll("span")).toHaveLength(2);
-    expect(pill("room-1").getAttribute("aria-pressed")).toBe("true");
-    expect(pill("room-2").querySelectorAll("span")).toHaveLength(1);
-    expect(pill("room-2").textContent).toBe("Pantry");
-    await click(pill("room-2"));
-    expect(pill("room-1").querySelectorAll("span")).toHaveLength(1);
-    expect(pill("room-1").textContent).toBe("Living room");
-    // Its lamp is on, which the one-line chip keeps in its border.
-    expect(pill("room-1").className).toContain("border-glow");
-    expect(pill("room-2").getAttribute("aria-pressed")).toBe("true");
+    expect(pill("room-1")!.querySelectorAll("span")).toHaveLength(2);
+    expect(pill("room-1")!.getAttribute("aria-pressed")).toBe("true");
+    expect(pill("room-2")).toBeNull();
+    expect(chip("room-2").textContent).toBe("Pantry");
+    await click(chip("room-2"));
+    expect(pill("room-1")).toBeNull();
+    expect(pill("room-2")!.getAttribute("aria-pressed")).toBe("true");
+    // Its lamp is on, which the living room's dots keep in their color.
+    for (const dot of [
+      container.querySelector('[data-room-dot="room-1"]')!,
+      chip("room-1").querySelector("span")!,
+    ])
+      expect(dot.className).toContain("bg-glow");
+    expect(chip("room-2").querySelector("span")!.className).not.toContain(
+      "bg-glow",
+    );
   });
   it("keeps a room's temperature on its chip on the Climate layer", async () => {
     measured(350);
     await mount();
-    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    await click(chip("room-2"));
     await click(button("Climate"));
-    const chip = container.querySelector('[data-room-pill="room-1"]')!;
-    expect(chip.querySelectorAll("span")).toHaveLength(1);
-    expect(chip.textContent).toMatch(/^Living room 24[.,]5/);
+    expect(chip("room-1").textContent).toMatch(/^Living room 24[.,]5/);
+  });
+  it("brings every room's label back once a phone's plan is zoomed in", async () => {
+    measured(350);
+    await mount({ config: crowded() });
+    await doubleTap();
+    expect(boxes()).toHaveLength(5);
+    expect(boxes().every((box) => box.compact)).toBe(true);
+    // Placed on the plan as it shows on screen, twice as wide.
+    expect(collisions(700)).toEqual([]);
+    expect(container.querySelector("[data-room-dot]")).toBeNull();
+    expect(container.querySelector("[data-room-strip]")).not.toBeNull();
+    // Unselected rooms are one-line chips, as wide as their name needs.
+    expect(pill("b")!.querySelectorAll("span")).toHaveLength(1);
   });
   it("keeps the state line on every room of a wide plan", async () => {
     measured(760);
@@ -1933,5 +2022,8 @@ describe("the Plan page in Maison", () => {
 });
 
 beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
   await import("./components/floorplan-editor");
 });

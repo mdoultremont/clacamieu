@@ -253,6 +253,9 @@ describe("Plus climate pages", () => {
 });
 
 beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
   await import("./components/comfort");
   await import("./components/garden");
 });

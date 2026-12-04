@@ -296,6 +296,9 @@ it("starts nothing when the rewritten sequence doesn't hold", async () => {
 });
 
 beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
   await import("./components/system");
   await import("./components/vacuum");
 });

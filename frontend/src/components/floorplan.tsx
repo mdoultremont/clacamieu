@@ -9,6 +9,7 @@ import {
 import {
   lazy,
   Suspense,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -345,6 +346,9 @@ function FloorCanvas({
     return {
       room,
       chip,
+      // Until the plan is zoomed, a phone leaves the other rooms to a dot and
+      // to the strip under the plan, so the labels don't cover the house.
+      dot: chip && zoom.scale <= 1,
       size: chip
         ? roomLabelSize(roomChipText(room, layer), null, true)
         : roomLabelSize(
@@ -368,12 +372,14 @@ function FloorCanvas({
   const spots =
     planWidth > 0
       ? placeLabels(
-          labels.map(({ room, size, x, y }) => ({
-            id: room.id,
-            x: x * screen.width,
-            y: y * screen.height + margin,
-            ...size,
-          })),
+          labels
+            .filter(({ dot }) => !dot)
+            .map(({ room, size, x, y }) => ({
+              id: room.id,
+              x: x * screen.width,
+              y: y * screen.height + margin,
+              ...size,
+            })),
           { width: screen.width, height: screen.height + margin * 2 },
           // Wide enough that the chips' enlarged tap areas never meet.
           compact ? 8 : 4,
@@ -579,10 +585,28 @@ function FloorCanvas({
                   );
                 })}
               </svg>
-              {labels.map(({ room, chip, size, x, y }) => {
+              {labels.map(({ room, chip, dot, size, x, y }) => {
                 const spot = spots?.get(room.id);
                 const share = (value: number) =>
                   `${Math.round(value * 10000) / 100}%`;
+                if (dot)
+                  return (
+                    // Taps fall through to the room drawn underneath.
+                    <span
+                      key={room.id}
+                      aria-hidden
+                      data-room-dot={room.id}
+                      className={cn(
+                        "pointer-events-none absolute size-2 rounded-full ring-2 ring-card/80",
+                        roomDotTone(room, layer),
+                      )}
+                      style={{
+                        left: share(x),
+                        top: share(y),
+                        transform: "translate(-50%, -50%)",
+                      }}
+                    />
+                  );
                 return (
                   <div
                     key={room.id}
@@ -651,14 +675,25 @@ function FloorCanvas({
         </div>
       </Tray>
       {selected && (
-        <RoomDock
-          room={selected}
-          layer={layer}
-          language={language}
-          isBusy={isBusy}
-          onToggle={() => toggle(selected)}
-          onAction={onAction}
-        />
+        <div className="flex flex-col gap-3">
+          {compact && (
+            <RoomStrip
+              rooms={floor.rooms}
+              selected={selected}
+              layer={layer}
+              label={t.rooms}
+              onSelect={(room) => setSelectedId(room.id)}
+            />
+          )}
+          <RoomDock
+            room={selected}
+            layer={layer}
+            language={language}
+            isBusy={isBusy}
+            onToggle={() => toggle(selected)}
+            onAction={onAction}
+          />
+        </div>
       )}
     </>
   );
@@ -1389,6 +1424,86 @@ function RoomPill({
         </span>
       )}
     </button>
+  );
+}
+
+/** The state a room shows without its label: lit, open, or stuffy. */
+function roomDotTone(room: FloorplanRoomView, layer: FloorplanLayer): string {
+  if (layer === "lights")
+    return room.lightsOn > 0 || room.lighting?.on
+      ? "bg-glow"
+      : "bg-muted-foreground/45";
+  if (layer === "security")
+    return room.open > 0
+      ? "bg-destructive"
+      : room.motion
+        ? "bg-glow"
+        : "bg-muted-foreground/45";
+  return room.co2?.level === "poor" ? "bg-air-poor" : "bg-muted-foreground/45";
+}
+
+/**
+ * Every room of the floor as a row of thumb-sized chips under a phone's
+ * plan, where the labels on the plan itself are too small to aim at.
+ */
+function RoomStrip({
+  rooms,
+  selected,
+  layer,
+  label,
+  onSelect,
+}: {
+  rooms: FloorplanRoomView[];
+  selected: FloorplanRoomView;
+  layer: FloorplanLayer;
+  label: string;
+  onSelect: (room: FloorplanRoomView) => void;
+}) {
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // A room picked on the plan brings its chip into view, sideways only.
+    const row = strip.current;
+    const chip = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!row || !chip) return;
+    row.scrollTo?.({
+      left: chip.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2,
+      behavior: "smooth",
+    });
+  }, [selected.id]);
+  return (
+    <div
+      ref={strip}
+      role="group"
+      aria-label={label}
+      data-room-strip
+      className="plan-room-strip relative -mx-4 flex gap-2 overflow-x-auto px-4"
+    >
+      {rooms.map((room) => (
+        <button
+          key={room.id}
+          type="button"
+          data-slot="button"
+          data-room-chip={room.id}
+          aria-pressed={room === selected}
+          className={cn(
+            "flex min-h-11 shrink-0 items-center gap-2 rounded-full border bg-card px-3.5 text-[0.8125rem] font-medium whitespace-nowrap tabular-nums outline-none transition-[background-color,border-color,scale] duration-150 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
+            room === selected
+              ? "border-[var(--plan-select)] shadow-[0_0_0_2px_color-mix(in_oklab,var(--plan-select)_35%,transparent)]"
+              : "text-muted-foreground",
+          )}
+          onClick={() => onSelect(room)}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              roomDotTone(room, layer),
+            )}
+          />
+          {roomChipText(room, layer)}
+        </button>
+      ))}
+    </div>
   );
 }
 

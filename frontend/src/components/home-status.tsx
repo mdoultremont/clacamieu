@@ -15,7 +15,7 @@ import type { Route } from "../navigation";
 import type { SecurityView } from "../security-view";
 import { buildPlugPowerView } from "../plug-power-view";
 import type { HassLike, HomeData, Tone } from "../types";
-import { useEnergyToday } from "../use-energy";
+import { useEnergyToday } from "../use-energy-today";
 import type { VacuumView } from "../vacuum-view";
 import { RouteLink } from "./route-link";
 import { Tray } from "./tray";

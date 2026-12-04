@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
+  ChevronRight,
   Lightbulb,
   MoveRight,
   SlidersHorizontal,
@@ -12,7 +13,7 @@ import {
   Wind,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { messages } from "../i18n";
 import { formatEnergy, formatWatts, runningWatts } from "../plug-power-view";
 import type {
@@ -29,14 +30,13 @@ import type {
 } from "../types";
 import { cycleDetail, type CycleState } from "../cycle-view";
 import { useCycles } from "../use-cycles";
-import { useEnergyToday } from "../use-energy";
+import { useEnergyToday } from "../use-energy-today";
 import { climateTrend, type ClimateTrend } from "../climate-trend";
 import { useClimateHistory } from "../use-climate-history";
 import type { RoomLighting } from "../room-lighting";
 import { AirMeter, co2Scale, meterPercent } from "./air-meter";
 import { entityIcons } from "./entity-icon";
 import { SensorRows } from "./sensor-rows";
-import { RoomCustomization } from "./room-customization";
 import { RoomHeatingSection } from "./room-heating";
 import { cn } from "cn";
 import { BackLink } from "./back-link";
@@ -53,6 +53,13 @@ import {
 } from "./ui/item";
 import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
+
+// Drag and drop and the drawer load when an admin first opens the editor.
+const RoomCustomization = lazy(() =>
+  import("./room-customization").then((module) => ({
+    default: module.RoomCustomization,
+  })),
+);
 
 type ActionProps = {
   isBusy: (entityId: string) => boolean;
@@ -81,6 +88,8 @@ export function Room({
 } & ActionProps) {
   const t = messages(language);
   const [customizing, setCustomizing] = useState(false);
+  // Stays mounted after the first open, so the drawer can animate closed.
+  const [customizationOpened, setCustomizationOpened] = useState(false);
   const shown = <T extends RoomElement>(elements: T[]) =>
     elements.filter((element) => element.display !== "hidden");
   const lights = shown(view.lights);
@@ -129,7 +138,10 @@ export function Room({
               className="size-11 shrink-0 text-muted-foreground"
               aria-label={t.customizeRoom}
               title={t.customizeRoom}
-              onClick={() => setCustomizing(true)}
+              onClick={() => {
+                setCustomizationOpened(true);
+                setCustomizing(true);
+              }}
             >
               <SlidersHorizontal />
             </Button>
@@ -277,28 +289,40 @@ export function Room({
             />
           )}
           {unavailable.length > 1 && (
-            <details>
-              <summary className="cursor-pointer px-2 py-3 text-sm text-muted-foreground">
-                {t.unavailableSensors(unavailable.length)}
-              </summary>{" "}
-              <SensorRows
-                sensors={unavailable}
-                hass={hass}
-                now={now}
-                onMoreInfo={onMoreInfo}
-              />
-            </details>
+            <Tray>
+              <details className="group">
+                <summary
+                  className={cn(
+                    trayLine,
+                    "min-h-11 cursor-pointer list-none justify-between [&::-webkit-details-marker]:hidden",
+                  )}
+                >
+                  {t.unavailableSensors(unavailable.length)}
+                  <ChevronRight className="size-4 shrink-0 group-open:hidden" />
+                  <ChevronDown className="hidden size-4 shrink-0 group-open:block" />
+                </summary>
+                <SensorRows
+                  bare
+                  sensors={unavailable}
+                  hass={hass}
+                  now={now}
+                  onMoreInfo={onMoreInfo}
+                />
+              </details>
+            </Tray>
           )}
         </section>
       )}
-      {onCustomize && (
-        <RoomCustomization
-          view={view}
-          language={language}
-          open={customizing}
-          onOpenChange={setCustomizing}
-          onSave={onCustomize}
-        />
+      {onCustomize && customizationOpened && (
+        <Suspense fallback={null}>
+          <RoomCustomization
+            view={view}
+            language={language}
+            open={customizing}
+            onOpenChange={setCustomizing}
+            onSave={onCustomize}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -752,7 +776,7 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
               (tick) => (
                 <span
                   key={tick}
-                  className="absolute -translate-x-1/2 first:translate-x-0 last:-translate-x-full"
+                  className="absolute -translate-x-1/2 whitespace-nowrap first:translate-x-0 last:-translate-x-full"
                   style={{ left: `${meterPercent(tick, co2Scale)}%` }}
                 >
                   {tick}

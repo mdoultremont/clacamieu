@@ -497,6 +497,8 @@ export const en = {
   crashTitle: "Maison ran into a problem",
   crashDescription:
     "This screen could not be displayed. Try again, or reload the page if it keeps happening.",
+  crashOutdated:
+    "This screen could not be loaded. Maison may have been updated. Reload the page to continue.",
   crashReload: "Reload the page",
   more: "More",
   outside: "Outside",
@@ -555,6 +557,7 @@ export const en = {
   dashboards: "Dashboards",
   preferences: "Preferences",
   loading: "Connecting to Home Assistant…",
+  loadingScreen: "Loading…",
   connectionError:
     "Unable to connect to Home Assistant. Check the development environment and reload.",
   actionError: "The action failed. Try again.",
@@ -1131,6 +1134,8 @@ export const fr: Messages = {
   crashTitle: "Maison a rencontré un problème",
   crashDescription:
     "Cet écran n'a pas pu s'afficher. Réessayez, ou rechargez la page si le problème persiste.",
+  crashOutdated:
+    "Cet écran n’a pas pu être chargé. Maison a peut-être été mis à jour. Rechargez la page pour continuer.",
   crashReload: "Recharger la page",
   more: "Plus",
   outside: "Dehors",
@@ -1191,6 +1196,7 @@ export const fr: Messages = {
   dashboards: "Tableaux de bord",
   preferences: "Préférences",
   loading: "Connexion à Home Assistant…",
+  loadingScreen: "Chargement…",
   connectionError:
     "Connexion à Home Assistant impossible. Vérifiez l'environnement de développement et rechargez la page.",
   actionError: "L'action a échoué. Réessayez.",
@@ -1278,6 +1284,24 @@ export function translatedState(
 }
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
+
+/**
+ * A number formatter for these options, built once: constructing one costs
+ * far more than formatting, and lists and charts format on every render.
+ */
+export function numberFormatter(
+  language: string,
+  options: Intl.NumberFormatOptions = {},
+): Intl.NumberFormat {
+  const key = `${locale(language)}|${JSON.stringify(options)}`;
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale(language), options);
+    numberFormats.set(key, format);
+  }
+  return format;
+}
+
 export function numberFormat(
   language: string,
   minimum: number,

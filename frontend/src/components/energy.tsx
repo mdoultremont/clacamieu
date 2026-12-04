@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Tray } from "./tray";
 import { Plug, TrendingDown, TrendingUp } from "lucide-react";
+import { cn } from "cn";
 import { cycleAppliances } from "../cycle-view";
 import { buildEnergyLiveView, visiblePlugReadings } from "../energy-live-view";
 import {
@@ -18,7 +19,7 @@ import {
   type EnergyPrefs,
   type EnergyView,
 } from "../energy-view";
-import { locale, messages } from "../i18n";
+import { messages, numberFormatter } from "../i18n";
 import type { DashboardConfig, HassLike } from "../types";
 import { useCycles } from "../use-cycles";
 import { useEnergy } from "../use-energy";
@@ -65,10 +66,26 @@ export function Energy({
     live.totalWatts > 0 ||
     baseload !== null;
   const t = messages(hass.language);
+  // Right after a period change, the statistics on hand are the old period's.
+  const loading =
+    state.status === "loading" ||
+    (state.status === "ready" && state.period !== period);
   const view =
-    state.status === "ready"
+    state.status === "ready" && !loading
       ? buildEnergyView(state.prefs, state.statistics, hass, period, state.now)
       : null;
+  // While another period loads, the last one stays in place, dimmed, so the
+  // page keeps its height and the totals don't blink out.
+  const lastShown = useRef<{ view: EnergyView; period: EnergyPeriod } | null>(
+    null,
+  );
+  if (view) lastShown.current = { view, period };
+  const stale = loading && lastShown.current !== null;
+  const shown = view ? { view, period } : stale ? lastShown.current : null;
+  const dimmed = cn(
+    "energy-column transition-opacity duration-200",
+    stale && "opacity-60",
+  );
   return (
     <>
       <header>
@@ -95,21 +112,27 @@ export function Energy({
               </SegmentedItem>
             ))}
           </Segmented>
-          {view && (
-            <EnergyTotals
-              view={view}
-              period={period}
-              currency={energyCurrency(hass)}
-              language={hass.language}
-            />
+          {shown && (
+            <div data-energy-period={shown.period} className={dimmed}>
+              <EnergyTotals
+                view={shown.view}
+                period={shown.period}
+                currency={energyCurrency(hass)}
+                language={hass.language}
+              />
+            </div>
           )}
         </div>
         <div className="energy-column">
-          {state.status === "loading" ? (
-            <p role="status" className="px-4 text-muted-foreground">
+          {loading && (
+            <p
+              role="status"
+              className={stale ? "sr-only" : "px-4 text-muted-foreground"}
+            >
               {t.energyLoading}
             </p>
-          ) : state.status === "empty" ? (
+          )}
+          {loading ? null : state.status === "empty" ? (
             <Tray>
               <div className="tray-card space-y-3 p-4">
                 <p className="text-muted-foreground">{t.energyEmpty}</p>
@@ -131,15 +154,20 @@ export function Energy({
                 </Button>
               </div>
             </Tray>
-          ) : (
-            view && (
+          ) : null}
+          {shown && (
+            <div
+              data-energy-period={shown.period}
+              aria-busy={stale}
+              className={dimmed}
+            >
               <EnergyBreakdown
-                key={period}
-                view={view}
+                key={shown.period}
+                view={shown.view}
                 language={hass.language}
                 currency={energyCurrency(hass)}
               />
-            )
+            </div>
           )}
         </div>
       </div>
@@ -150,16 +178,13 @@ export function Energy({
 function energyFormats(language: string, currency: string) {
   const t = messages(language);
   const number = (value: number, digits = 2) =>
-    new Intl.NumberFormat(locale(language), {
-      maximumFractionDigits: digits,
-    }).format(value);
+    numberFormatter(language, { maximumFractionDigits: digits }).format(
+      value,
+    );
   const energy = (value: number | null) =>
     value === null ? t.energyNoData : `${number(value)} kWh`;
   const money = (value: number) =>
-    new Intl.NumberFormat(locale(language), {
-      style: "currency",
-      currency,
-    }).format(value);
+    numberFormatter(language, { style: "currency", currency }).format(value);
   return { number, energy, money };
 }
 
@@ -179,7 +204,7 @@ function EnergyTotals({
   const change =
     view.change === null
       ? "—"
-      : `${new Intl.NumberFormat(locale(language), { maximumFractionDigits: 1, signDisplay: "always" }).format(view.change)} %`;
+      : `${numberFormatter(language, { maximumFractionDigits: 1, signDisplay: "always" }).format(view.change)} %`;
   const cards = [
     {
       label: t.energyPeriodTotals[period],
@@ -319,9 +344,7 @@ export function ConsumptionChart({
   const id = useId();
   const t = messages(language);
   const number = (value: number) =>
-    new Intl.NumberFormat(locale(language), {
-      maximumFractionDigits: 2,
-    }).format(value);
+    numberFormatter(language, { maximumFractionDigits: 2 }).format(value);
   const maximum = Math.max(...buckets.map((bucket) => bucket.kwh ?? 0), 0.1);
   const ceiling = Math.ceil(maximum * 10) / 10;
   const hasData = buckets.some((bucket) => bucket.kwh !== null);

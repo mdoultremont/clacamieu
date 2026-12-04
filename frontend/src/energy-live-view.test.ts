@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildEnergyLiveView,
   computeNightlyBaseload,
@@ -6,6 +6,7 @@ import {
 } from "./energy-live-view";
 import type { EnergyPrefs, StatisticPoint } from "./energy-view";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
+import { loadNightlyBaseload } from "./use-energy-live";
 
 function fixture(loads: number[]) {
   const hass = {
@@ -259,5 +260,62 @@ describe("nightly baseload", () => {
     a[0].change = null;
     a[1].change = -1;
     expect(run()).toBeNull();
+  });
+});
+
+describe("loadNightlyBaseload", () => {
+  const minute = 60_000;
+  const now = Date.UTC(2026, 10, 8, 9, 0);
+  const connection = () =>
+    vi.fn(async () => ({})) as unknown as HassLike["callWS"];
+
+  it("shares one Recorder read across visits for fifteen minutes", async () => {
+    const callWS = connection();
+    const first = loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now);
+    // A second visit while the first read is still in flight.
+    const second = loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now);
+    expect(second).toBe(first);
+    await first;
+    await loadNightlyBaseload(
+      callWS,
+      "sensor.grid",
+      "",
+      "UTC",
+      now + 14 * minute,
+    );
+    expect(callWS).toHaveBeenCalledTimes(1);
+    await loadNightlyBaseload(
+      callWS,
+      "sensor.grid",
+      "",
+      "UTC",
+      now + 15 * minute,
+    );
+    expect(callWS).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads again for other sources, another time zone, or another connection", async () => {
+    const callWS = connection();
+    await loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now);
+    await loadNightlyBaseload(callWS, "sensor.other", "", "UTC", now);
+    await loadNightlyBaseload(callWS, "sensor.grid", "", "Europe/Paris", now);
+    expect(callWS).toHaveBeenCalledTimes(3);
+    const reconnected = connection();
+    await loadNightlyBaseload(reconnected, "sensor.grid", "", "UTC", now);
+    expect(reconnected).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not keep a failed read", async () => {
+    const callWS = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({}) as unknown as HassLike["callWS"];
+    await expect(
+      loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now),
+    ).rejects.toThrow("offline");
+    await expect(
+      loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now),
+    ).resolves.toBeNull();
+    expect(callWS).toHaveBeenCalledTimes(2);
   });
 });

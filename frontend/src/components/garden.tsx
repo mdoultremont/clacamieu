@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
   Cloud,
@@ -13,7 +13,11 @@ import {
   Sun,
   Wind,
 } from "lucide-react";
-import { buildForecastView, type GardenView } from "../garden-view";
+import {
+  buildForecastView,
+  buildGardenView,
+  type GardenView,
+} from "../garden-view";
 import { messages } from "../i18n";
 import type { HassLike, ServiceAction } from "../types";
 import { ItemSection } from "./item-section";
@@ -54,6 +58,14 @@ function WeatherIcon({ state }: { state: string }) {
       aria-hidden="true"
     />
   );
+}
+
+/** Garden with its view built here, so Home loads without the garden model. */
+export function GardenScreen(
+  props: Omit<Parameters<typeof Garden>[0], "view">,
+) {
+  const view = useMemo(() => buildGardenView(props.hass), [props.hass]);
+  return <Garden {...props} view={view} />;
 }
 
 export function Garden({

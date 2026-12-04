@@ -1,5 +1,5 @@
 import { isEntityDisplay } from "./room-display";
-import { clampItemSide, clampOpeningWidth } from "./floorplan-view";
+import { clampItemSide, clampOpeningWidth } from "./floorplan-limits";
 import {
   floorplanItemKinds,
   floorplanOpeningKinds,

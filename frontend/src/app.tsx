@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,8 +11,7 @@ import {
 import { Ellipsis, House, LayoutGrid, Shield, X, Zap } from "lucide-react";
 import { createKeyedQueue } from "./action-queue";
 import { Home } from "./components/home";
-import { Room } from "./components/room";
-import { Security } from "./components/security";
+import { ErrorBoundary } from "./components/error-boundary";
 import { buildSecurityView } from "./security-view";
 import { buildVacuumView, type ServiceCatalog } from "./vacuum-view";
 import { Rooms } from "./components/rooms";
@@ -27,16 +27,31 @@ import {
   routePath,
 } from "./navigation";
 import { buildComfortView } from "./comfort-view";
-import { buildGardenView } from "./garden-view";
-import { More } from "./components/more";
-import { withRoomEntities } from "./config-editor";
 import { parseDashboardConfig } from "./dashboard-config";
-import { pruneMissingFloorplanAreas } from "./floorplan-view";
+import { pruneMissingFloorplanAreas } from "./floorplan-limits";
 import { buildHomeView } from "./home-view";
 import { buildRoomLighting, lightingControllers } from "./room-lighting";
 import { messages } from "./i18n";
 import type { ClacamieuPanel, PanelStore } from "./panel";
 import type { DashboardConfig, ServiceAction } from "./types";
+
+const loadRoom = () =>
+  import("./components/room").then((module) => ({ default: module.Room }));
+const Room = lazy(loadRoom);
+
+const loadSecurity = () =>
+  import("./components/security").then((module) => ({
+    default: module.Security,
+  }));
+const Security = lazy(loadSecurity);
+
+const More = lazy(() =>
+  import("./components/more").then((module) => ({
+    default: module.MoreScreen,
+  })),
+);
+
+const toastMs = 6000;
 
 const Configuration = lazy(() =>
   import("./components/configuration").then((module) => ({
@@ -65,7 +80,9 @@ const Comfort = lazy(() =>
 );
 
 const Garden = lazy(() =>
-  import("./components/garden").then((module) => ({ default: module.Garden })),
+  import("./components/garden").then((module) => ({
+    default: module.GardenScreen,
+  })),
 );
 
 const System = lazy(() =>
@@ -118,11 +135,68 @@ export function App({
   configRef.current = config;
   const editing = route.screen === "configuration";
   const t = messages(hass?.language ?? navigator.language);
+  const path = panelRoute?.path ?? "";
+  // Where each screen was scrolled to, so Back returns to the same place.
+  const scrollPositions = useRef(new Map<string, number>());
+  const scrolledPath = useRef(path);
+  const poppedTo = useRef<string | null>(null);
+  const settledPathname = useRef(location.pathname);
+  useEffect(() => {
+    // Home Assistant dialogs also pop history, without leaving the screen.
+    const popped = () => {
+      if (location.pathname !== settledPathname.current)
+        poppedTo.current = location.pathname;
+    };
+    window.addEventListener("popstate", popped);
+    return () => window.removeEventListener("popstate", popped);
+  }, []);
+  useLayoutEffect(() => {
+    scrolledPath.current = path;
+    settledPathname.current = location.pathname;
+    const back = poppedTo.current === location.pathname;
+    poppedTo.current = null;
+    const scroller = host.shadowRoot?.querySelector<HTMLElement>(".page-scroll");
+    if (!scroller) return;
+    const target = back ? (scrollPositions.current.get(path) ?? 0) : 0;
+    scroller.scrollTop = target;
+    const content = scroller.firstElementChild;
+    if (
+      scroller.scrollTop >= target ||
+      !content ||
+      typeof ResizeObserver === "undefined"
+    )
+      return;
+    // A lazy screen is still short; scroll again as its content arrives.
+    const observer = new ResizeObserver(() => {
+      scroller.scrollTop = target;
+      if (scroller.scrollTop >= target) observer.disconnect();
+    });
+    observer.observe(content);
+    const timer = window.setTimeout(() => observer.disconnect(), 2000);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [path, host]);
   useEffect(() => {
     setError(null);
     setStaleDraft(false);
-    host.shadowRoot?.querySelector(".page-scroll")?.scrollTo?.(0, 0);
-  }, [panelRoute?.path, host]);
+  }, [path]);
+  // The conflict toast offers a reload, so it stays until the user answers.
+  const toastStays = staleDraft && editing;
+  useEffect(() => {
+    if (!error || toastStays) return;
+    const timer = window.setTimeout(() => setError(null), toastMs);
+    return () => window.clearTimeout(timer);
+  }, [error, toastStays]);
+  useEffect(() => {
+    // Rooms and Security are a tap away; fetch them once Home has settled.
+    const timer = window.setTimeout(() => {
+      void loadRoom().catch(() => {});
+      void loadSecurity().catch(() => {});
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, []);
   useEffect(() => {
     if (!hass) return;
     let current = true;
@@ -265,13 +339,6 @@ export function App({
         : null,
     [hass, screen, config],
   );
-  const garden = useMemo(
-    () =>
-      hass && (screen === "garden" || screen === "more")
-        ? buildGardenView(hass)
-        : null,
-    [hass, screen],
-  );
   if (!hass)
     return (
       <div className="loading" role="status">
@@ -362,7 +429,7 @@ export function App({
       {route.screen === "configuration" &&
       hass.user.is_admin &&
       configLoaded ? (
-        <Suspense fallback={<div role="status">{t.loading}</div>}>
+        <Suspense fallback={<div role="status">{t.loadingScreen}</div>}>
           <Configuration
             key={draftKey}
             hass={hass}
@@ -383,7 +450,15 @@ export function App({
         </Suspense>
       ) : (
         <>
-          <main className="page-scroll">
+          <main
+            className="page-scroll"
+            onScroll={(event) =>
+              scrollPositions.current.set(
+                scrolledPath.current,
+                event.currentTarget.scrollTop,
+              )
+            }
+          >
             <div
               className={`page-content ${route.screen === "energy" ? "energy-page" : ""}`}
             >
@@ -401,157 +476,167 @@ export function App({
                   </button>
                 </div>
               )}
-              <Suspense fallback={<div role="status">{t.loading}</div>}>
-                {route.screen === "configuration" ? (
-                  <header>
-                    <h1>{t.configuration}</h1>
-                    {!configError && <p role="status">{t.loading}</p>}
-                  </header>
-                ) : route.screen === "home" ? (
-                  <Home
-                    view={home!}
-                    now={now}
-                    hass={hass}
-                    security={security!}
-                    vacuum={vacuum!}
-                    language={hass.language}
-                    onAction={runAction}
-                    isBusy={isBusy}
-                  />
-                ) : route.screen === "security" ? (
-                  <Security
-                    view={security!}
-                    hass={hass}
-                    now={now}
-                    onMoreInfo={openMoreInfo}
-                    onCustomize={
-                      hass.user.is_admin && configLoaded
-                        ? (hidden) =>
-                            saveSection((latest) => ({
-                              ...latest,
-                              security: { hidden_entity_ids: hidden },
-                            }))
-                        : undefined
-                    }
-                  />
-                ) : route.screen === "room" && !room ? (
-                  <Tray>
-                    <div className="tray-card flex flex-col items-center gap-3 px-6 py-10 text-center">
-                      <h1 className="text-base font-semibold tracking-tight">
-                        {t.roomNotFound}
-                      </h1>
-                      <p className="max-w-sm text-sm text-pretty text-muted-foreground">
-                        {t.roomNotFoundDescription}
-                      </p>
-                      <Button className="mt-1 min-h-11" asChild>
-                        <RouteLink route={{ screen: "rooms" }}>
-                          {t.roomNotFoundBack}
-                        </RouteLink>
-                      </Button>
-                    </div>
-                  </Tray>
-                ) : route.screen === "rooms" ? (
-                  <Rooms
-                    rooms={cards!}
-                    hass={hass}
-                    onAction={runAction}
-                    isBusy={isBusy}
-                  />
-                ) : route.screen === "room" ? (
-                  <Room
-                    key={route.areaId}
-                    view={room!}
-                    hass={hass}
-                    now={now}
-                    onMoreInfo={openMoreInfo}
-                    lighting={lighting!}
-                    language={hass.language}
-                    onAction={runAction}
-                    isBusy={isBusy}
-                    onCustomize={
-                      hass.user.is_admin && configLoaded
-                        ? (entities) =>
-                            saveSection((latest) =>
-                              withRoomEntities(
-                                latest,
-                                hass,
-                                route.areaId,
-                                entities,
-                              ),
-                            )
-                        : undefined
-                    }
-                  />
-                ) : route.screen === "energy" ? (
-                  <Energy hass={hass} config={config} now={now} />
-                ) : route.screen === "vacuum" ? (
-                  <Vacuum
-                    services={services}
-                    servicesError={servicesError}
-                    hass={hass}
-                    config={config}
-                    now={now}
-                    onAction={runAction}
-                    isBusy={isBusy}
-                    onMoreInfo={openMoreInfo}
-                    onCustomize={
-                      hass.user.is_admin && configLoaded
-                        ? (sections) =>
-                            saveSection((latest) => ({
-                              ...latest,
-                              vacuum: { sections },
-                            }))
-                        : undefined
-                    }
-                  />
-                ) : route.screen === "system" ? (
-                  <System hass={hass} now={now} onMoreInfo={openMoreInfo} />
-                ) : route.screen === "comfort" ? (
-                  <Comfort view={comfort!} language={hass.language} />
-                ) : route.screen === "garden" ? (
-                  <Garden
-                    hass={hass}
-                    view={garden!}
-                    onAction={runAction}
-                    isBusy={isBusy}
-                  />
-                ) : route.screen === "floorplan" ? (
-                  <Floorplan
-                    hass={hass}
-                    config={config}
-                    controllers={controllers}
-                    onAction={runAction}
-                    isBusy={isBusy}
-                    onSave={
-                      hass.user.is_admin && configLoaded
-                        ? (floorplan) =>
-                            saveSection((latest) => ({ ...latest, floorplan }))
-                        : undefined
-                    }
-                  />
-                ) : (
-                  <More
-                    hass={hass}
-                    config={config}
-                    panel={panel}
-                    comfort={comfort!}
-                    garden={garden!}
-                    onConfigure={
-                      configLoaded || configError
-                        ? openConfiguration
-                        : undefined
-                    }
-                    toggleMenu={() =>
-                      host.dispatchEvent(
-                        new Event("hass-toggle-menu", {
-                          bubbles: true,
-                          composed: true,
-                        }),
-                      )
-                    }
-                  />
-                )}
-              </Suspense>
+              <ErrorBoundary key={path} inline language={() => hass.language}>
+                <Suspense
+                  fallback={
+                    <p role="status" className="px-1 text-muted-foreground">
+                      {t.loadingScreen}
+                    </p>
+                  }
+                >
+                  {route.screen === "configuration" ? (
+                    <header>
+                      <h1>{t.configuration}</h1>
+                      {!configError && <p role="status">{t.loading}</p>}
+                    </header>
+                  ) : route.screen === "home" ? (
+                    <Home
+                      view={home!}
+                      now={now}
+                      hass={hass}
+                      security={security!}
+                      vacuum={vacuum!}
+                      language={hass.language}
+                      onAction={runAction}
+                      isBusy={isBusy}
+                    />
+                  ) : route.screen === "security" ? (
+                    <Security
+                      view={security!}
+                      hass={hass}
+                      now={now}
+                      onMoreInfo={openMoreInfo}
+                      onCustomize={
+                        hass.user.is_admin && configLoaded
+                          ? (hidden) =>
+                              saveSection((latest) => ({
+                                ...latest,
+                                security: { hidden_entity_ids: hidden },
+                              }))
+                          : undefined
+                      }
+                    />
+                  ) : route.screen === "room" && !room ? (
+                    <Tray>
+                      <div className="tray-card flex flex-col items-center gap-3 px-6 py-10 text-center">
+                        <h1 className="text-base font-semibold tracking-tight">
+                          {t.roomNotFound}
+                        </h1>
+                        <p className="max-w-sm text-sm text-pretty text-muted-foreground">
+                          {t.roomNotFoundDescription}
+                        </p>
+                        <Button className="mt-1 min-h-11" asChild>
+                          <RouteLink route={{ screen: "rooms" }}>
+                            {t.roomNotFoundBack}
+                          </RouteLink>
+                        </Button>
+                      </div>
+                    </Tray>
+                  ) : route.screen === "rooms" ? (
+                    <Rooms
+                      rooms={cards!}
+                      hass={hass}
+                      onAction={runAction}
+                      isBusy={isBusy}
+                    />
+                  ) : route.screen === "room" ? (
+                    <Room
+                      key={route.areaId}
+                      view={room!}
+                      hass={hass}
+                      now={now}
+                      onMoreInfo={openMoreInfo}
+                      lighting={lighting!}
+                      language={hass.language}
+                      onAction={runAction}
+                      isBusy={isBusy}
+                      onCustomize={
+                        hass.user.is_admin && configLoaded
+                          ? async (entities) => {
+                              const { withRoomEntities } = await import(
+                                "./config-editor"
+                              );
+                              await saveSection((latest) =>
+                                withRoomEntities(
+                                  latest,
+                                  hass,
+                                  route.areaId,
+                                  entities,
+                                ),
+                              );
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : route.screen === "energy" ? (
+                    <Energy hass={hass} config={config} now={now} />
+                  ) : route.screen === "vacuum" ? (
+                    <Vacuum
+                      services={services}
+                      servicesError={servicesError}
+                      hass={hass}
+                      config={config}
+                      now={now}
+                      onAction={runAction}
+                      isBusy={isBusy}
+                      onMoreInfo={openMoreInfo}
+                      onCustomize={
+                        hass.user.is_admin && configLoaded
+                          ? (sections) =>
+                              saveSection((latest) => ({
+                                ...latest,
+                                vacuum: { sections },
+                              }))
+                          : undefined
+                      }
+                    />
+                  ) : route.screen === "system" ? (
+                    <System hass={hass} now={now} onMoreInfo={openMoreInfo} />
+                  ) : route.screen === "comfort" ? (
+                    <Comfort view={comfort!} language={hass.language} />
+                  ) : route.screen === "garden" ? (
+                    <Garden
+                      hass={hass}
+                      onAction={runAction}
+                      isBusy={isBusy}
+                    />
+                  ) : route.screen === "floorplan" ? (
+                    <Floorplan
+                      hass={hass}
+                      config={config}
+                      controllers={controllers}
+                      onAction={runAction}
+                      isBusy={isBusy}
+                      onSave={
+                        hass.user.is_admin && configLoaded
+                          ? (floorplan) =>
+                              saveSection((latest) => ({ ...latest, floorplan }))
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <More
+                      hass={hass}
+                      config={config}
+                      panel={panel}
+                      comfort={comfort!}
+                      onConfigure={
+                        configLoaded || configError
+                          ? openConfiguration
+                          : undefined
+                      }
+                      toggleMenu={() =>
+                        host.dispatchEvent(
+                          new Event("hass-toggle-menu", {
+                            bubbles: true,
+                            composed: true,
+                          }),
+                        )
+                      }
+                    />
+                  )}
+                </Suspense>
+              </ErrorBoundary>
             </div>
           </main>
           <nav className="bottom-nav" aria-label={panel.title ?? t.home}>

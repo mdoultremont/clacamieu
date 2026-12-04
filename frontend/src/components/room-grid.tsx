@@ -1,6 +1,6 @@
 import type { RoomCard as RoomCardData } from "../room-card";
 import type { HassLike, ServiceAction } from "../types";
-import { useEnergyToday } from "../use-energy";
+import { useEnergyToday } from "../use-energy-today";
 import { RoomCard } from "./room-card";
 
 /** Today's energy for every plug in the rooms, read once for all their cards. */

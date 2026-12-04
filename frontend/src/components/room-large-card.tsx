@@ -8,7 +8,7 @@ import {
 import type { ServiceAction } from "../types";
 import { co2Scale, Meter } from "./air-meter";
 import { FooterItem, RoomLightButton, RoomMarks } from "./room-card";
-import { RoomHeaterChip } from "./room-heating";
+import { RoomHeaterChip } from "./room-heater-chip";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 

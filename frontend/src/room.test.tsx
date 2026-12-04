@@ -149,6 +149,20 @@ it("places CO₂ thresholds on the indicator's linear scale", async () => {
   }
 });
 
+it("keeps every CO₂ tick on one line, with the last one inside the scale", async () => {
+  await mount();
+  const ticks = ["400", "800", "1200", "2000"].map(
+    (label) =>
+      [...container.querySelectorAll("span")].find(
+        (node) => node.textContent === label,
+      )!,
+  );
+  for (const tick of ticks)
+    expect(tick.classList.contains("whitespace-nowrap")).toBe(true);
+  expect(ticks[3].style.left).toBe("100%");
+  expect(ticks[3].classList.contains("last:-translate-x-full")).toBe(true);
+});
+
 it("folds unavailable sensors below working sensors and omits the conflicting comfort footer", async () => {
   const hass = fixture();
   for (const [id, state] of [
@@ -180,7 +194,11 @@ it("folds unavailable sensors below working sensors and omits the conflicting co
   expect(section.querySelector("button")?.textContent).toContain("door");
   const folded = section.querySelector("details")!;
   expect(folded.open).toBe(false);
-  expect(folded.querySelector("summary")?.textContent).toBe("2 unavailable");
+  const summary = folded.querySelector("summary")!;
+  expect(summary.textContent).toBe("2 unavailable");
+  expect(summary.classList.contains("min-h-11")).toBe(true);
+  expect(summary.classList.contains("list-none")).toBe(true);
+  expect(summary.querySelectorAll("svg")).toHaveLength(2);
   expect(folded.querySelectorAll("button")).toHaveLength(2);
   expect(container.textContent).not.toContain("Comfortable");
 });
@@ -205,6 +223,10 @@ describe("room customization", () => {
         .querySelector<HTMLButtonElement>('[aria-label="Customize room"]')!
         .click();
     });
+    // The editor is a lazy chunk, loaded on the first open.
+    await vi.waitFor(() =>
+      expect(portal.querySelector('[aria-label="How Kettle shows"]')).not.toBeNull(),
+    );
     const group = (name: string) =>
       portal.querySelector(`[aria-label="How ${name} shows"]`)!;
     expect(

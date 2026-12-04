@@ -10,6 +10,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useId,
   useRef,
@@ -30,7 +32,6 @@ import { useActivity } from "../use-activity";
 import type { SecuritySensorGroup, SecurityView } from "../security-view";
 import type { HassLike } from "../types";
 import { AlarmModes } from "./alarm-modes";
-import { SecurityCustomization } from "./security-customization";
 import { SensorRows } from "./sensor-rows";
 import { Button } from "./ui/button";
 import { ItemSection } from "./item-section";
@@ -42,6 +43,13 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "./ui/item";
+
+// The drawer loads when an admin first opens the editor.
+const SecurityCustomization = lazy(() =>
+  import("./security-customization").then((module) => ({
+    default: module.SecurityCustomization,
+  })),
+);
 
 export function Security({
   view,
@@ -59,6 +67,8 @@ export function Security({
 }) {
   const t = messages(hass.language);
   const [customizing, setCustomizing] = useState(false);
+  // Stays mounted after the first open, so the drawer can animate closed.
+  const [customizationOpened, setCustomizationOpened] = useState(false);
   const groups = sensorGroups(t);
   // What is open, leaking or detecting right now, lifted out of its group.
   const attention = groups.flatMap(({ key }) =>
@@ -75,7 +85,10 @@ export function Security({
             className="-my-2 size-11 shrink-0 text-muted-foreground"
             aria-label={t.customizeSecurity}
             title={t.customizeSecurity}
-            onClick={() => setCustomizing(true)}
+            onClick={() => {
+              setCustomizationOpened(true);
+              setCustomizing(true);
+            }}
           >
             <SlidersHorizontal />
           </Button>
@@ -137,14 +150,16 @@ export function Security({
         ) : null,
       )}
       <Activity hass={hass} onMoreInfo={onMoreInfo} />
-      {onCustomize && (
-        <SecurityCustomization
-          view={view}
-          language={hass.language}
-          open={customizing}
-          onOpenChange={setCustomizing}
-          onSave={onCustomize}
-        />
+      {onCustomize && customizationOpened && (
+        <Suspense fallback={null}>
+          <SecurityCustomization
+            view={view}
+            language={hass.language}
+            open={customizing}
+            onOpenChange={setCustomizing}
+            onSave={onCustomize}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -127,10 +127,27 @@ describe("energy screen and loading", () => {
       ...container.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent === "Month")!;
     await act(async () => month.click());
-    expect(container.textContent).toContain("Loading energy statistics");
-    expect(container.querySelector("svg")).toBeNull();
-    await act(async () => release());
+    // The day's totals and chart stay in place, dimmed, while the month loads.
+    const status = container.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe("Loading energy statistics…");
+    expect(status.classList.contains("sr-only")).toBe(true);
+    const held = [...container.querySelectorAll("[data-energy-period]")];
+    expect(held).toHaveLength(2);
+    for (const block of held) {
+      expect(block.getAttribute("data-energy-period")).toBe("day");
+      expect(block.classList.contains("opacity-60")).toBe(true);
+    }
+    expect(held[1].getAttribute("aria-busy")).toBe("true");
+    expect(container.textContent).toContain("2 kWh");
     expect(container.querySelector("svg")).not.toBeNull();
+    await act(async () => release());
+    const loaded = [...container.querySelectorAll("[data-energy-period]")];
+    expect(loaded).toHaveLength(2);
+    for (const block of loaded) {
+      expect(block.getAttribute("data-energy-period")).toBe("month");
+      expect(block.classList.contains("opacity-60")).toBe(false);
+    }
+    expect(container.querySelector('[role="status"]')).toBeNull();
   });
   it("combines previous complete days with an hourly tail without counting Recorder's rounded extra day", async () => {
     const original = vi.mocked(hass.callWS).getMockImplementation()!;

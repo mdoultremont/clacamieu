@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import { Fragment } from "react";
 import { cn } from "cn";
 import { Tray } from "./tray";
 
@@ -31,12 +32,16 @@ const dotClass = {
 export function EntityRows({
   rows,
   onMoreInfo,
+  bare,
 }: {
   rows: EntityRow[];
   onMoreInfo: (entityId: string) => void;
+  /** Leaves the tray to the caller, which already draws one around the rows. */
+  bare?: boolean;
 }) {
+  const Frame = bare ? Fragment : Tray;
   return (
-    <Tray>
+    <Frame>
       <ul className="tray-card divide-y overflow-hidden">
         {rows.map(({ icon: Icon, ...row }) => (
           <li key={row.id}>
@@ -78,6 +83,6 @@ export function EntityRows({
           </li>
         ))}
       </ul>
-    </Tray>
+    </Frame>
   );
 }

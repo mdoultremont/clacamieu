@@ -233,11 +233,18 @@ describe("configuration flow", () => {
       rooms: [{ area_id: "example" }],
     });
     failSave("conflict");
+    vi.useFakeTimers();
     await click("Done");
     // The draft still shows the cards it was opened with.
     const plugPower = () =>
       shadow.querySelector('[aria-label="Show Plug power"]');
     expect(plugPower()).not.toBeNull();
+    // The toast that asks for a reload waits for an answer.
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    vi.useRealTimers();
+    expect(shadow.querySelector(".action-toast")?.textContent).toContain(
+      "Reload latest",
+    );
     failSave(false);
     await click("Reload latest");
     expect(shadow.querySelector(".action-toast")).toBeNull();
@@ -390,5 +397,8 @@ describe("configuration flow", () => {
 });
 
 beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
   await import("./components/configuration");
 });

@@ -17,6 +17,21 @@ import type { HassLike } from "./types";
 const refreshMs = 5 * 60_000;
 
 /**
+ * Live readings with one more, without those too old to belong to a cycle
+ * the history window can still show.
+ */
+export function withLiveSample(
+  samples: PowerSample[],
+  sample: PowerSample,
+  now: number,
+): PowerSample[] {
+  const fresh = samples.filter((item) => item.at >= now - cycleHistoryMs);
+  if (fresh.at(-1)?.at === sample.at)
+    return fresh.length === samples.length ? samples : fresh;
+  return [...fresh, sample];
+}
+
+/**
  * Each appliance's cycle, by entity ID. Reads twelve hours of power history
  * every five minutes and records live readings in between, so a dip and its
  * recovery between two reads still count. An appliance with a cycle tracker
@@ -82,7 +97,9 @@ export function useCycles(
               ),
             );
           },
-          () => active && setHistory({}),
+          // A failed read keeps the last one: a missed refresh must not turn
+          // a running appliance idle.
+          () => {},
         );
     load();
     const timer = setInterval(load, refreshMs);
@@ -110,10 +127,7 @@ export function useCycles(
                 : value *
                   (entity.attributes.unit_of_measurement === "kW" ? 1000 : 1),
           };
-          return [
-            id,
-            samples.at(-1)?.at === sample.at ? samples : [...samples, sample],
-          ];
+          return [id, withLiveSample(samples, sample, Date.now())];
         }),
       ),
     );

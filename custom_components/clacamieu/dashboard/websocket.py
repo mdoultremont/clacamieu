@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
@@ -389,7 +390,17 @@ def ws_get_cycles(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Dashboard not set up"
         )
         return
-    connection.send_result(msg["id"], {"dismissed": dict(runtime.cycle_dismissals)})
+    permissions = connection.user.permissions
+    connection.send_result(
+        msg["id"],
+        {
+            "dismissed": {
+                entity_id: ended
+                for entity_id, ended in runtime.cycle_dismissals.items()
+                if permissions.check_entity(entity_id, POLICY_READ)
+            }
+        },
+    )
 
 
 @websocket_api.websocket_command(
@@ -409,6 +420,14 @@ async def ws_dismiss_cycle(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Dashboard not set up"
         )
         return
+    permissions = connection.user.permissions
+    if not permissions.check_entity(msg["entity_id"], POLICY_READ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            f"No access to {msg['entity_id']}",
+        )
+        return
     if hass.states.get(msg["entity_id"]) is None:
         connection.send_error(
             msg["id"],
@@ -416,8 +435,7 @@ async def ws_dismiss_cycle(
             f"Unknown entity: {msg['entity_id']}",
         )
         return
-    cycle_entity_ids = runtime.cycle_entity_ids
-    if cycle_entity_ids and msg["entity_id"] not in cycle_entity_ids:
+    if msg["entity_id"] not in runtime.cycle_entity_ids:
         connection.send_error(
             msg["id"],
             websocket_api.ERR_INVALID_FORMAT,
@@ -432,7 +450,16 @@ async def ws_dismiss_cycle(
         )
         return
     dismissed = await runtime.async_dismiss_cycle(msg["entity_id"], msg["ended_at"])
-    connection.send_result(msg["id"], {"dismissed": dismissed})
+    connection.send_result(
+        msg["id"],
+        {
+            "dismissed": {
+                entity_id: ended
+                for entity_id, ended in dismissed.items()
+                if permissions.check_entity(entity_id, POLICY_READ)
+            }
+        },
+    )
 
 
 def _runtime(hass: HomeAssistant) -> DashboardRuntime | None:

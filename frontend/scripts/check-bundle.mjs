@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -45,12 +45,48 @@ for (const entry of readdirSync(directory, {
   }
 }
 assert(scripts.length > 1, "Expected split route chunks");
+// Everything the browser must download before Home renders: the entry and
+// every chunk reachable from it through static imports. `import()` is lazy.
+const staticImport =
+  /(?:^|[;}\s])(?:import|export)\s*(?:[\w*${}\s,]+from\s*)?["']([^"']+)["']/g;
+const eager = new Map();
+const pending = [join(directory, "main.js")];
+while (pending.length) {
+  const file = pending.pop();
+  if (eager.has(file)) continue;
+  const data = readFileSync(file);
+  eager.set(file, gzipSync(data).length);
+  for (const [, specifier] of data.toString().matchAll(staticImport)) {
+    if (!specifier.startsWith(".")) continue;
+    pending.push(resolve(dirname(file), specifier));
+  }
+}
 const main = readFileSync(join(directory, "main.js"));
-const compressed = gzipSync(main).length;
+const compressed = eager.get(join(directory, "main.js"));
+const eagerTotal = [...eager.values()].reduce((sum, size) => sum + size, 0);
+const eagerList = [...eager]
+  .map(([file, size]) => `${relative(directory, file)} ${size}`)
+  .join(", ");
 assert(
-  compressed <= 160_000,
-  `Entry exceeds 160 kB gzipped: ${compressed} bytes`,
+  eagerTotal <= 160_000,
+  `Initial load exceeds 160 kB gzipped: ${eagerTotal} bytes (${eagerList})`,
 );
+// A string each editor-only library ships in its JavaScript.
+for (const [library, marker] of [
+  ["vaul", "DrawerContext"],
+  ["cmdk", "cmdk-input"],
+  ["@dnd-kit", "DndDescribedBy"],
+]) {
+  assert(
+    scripts.some((script) => script.includes(marker)),
+    `No chunk contains the ${library} marker "${marker}"`,
+  );
+  for (const file of eager.keys())
+    assert(
+      !readFileSync(file, "utf8").includes(marker),
+      `${library} is in the initial load through ${relative(directory, file)}`,
+    );
+}
 const fonts = scripts.flatMap((script) =>
   [...script.matchAll(/url\(([^)]+)\)/g)]
     .map((match) => match[1].replaceAll(/["']/g, ""))
@@ -59,5 +95,5 @@ const fonts = scripts.flatMap((script) =>
 assert(fonts.length > 0);
 assert(fonts.every((url) => url.startsWith("/clacamieu_static/assets/")));
 console.log(
-  `main.js: ${main.length} bytes, ${compressed} bytes gzipped; checked ${scripts.length} scripts`,
+  `main.js: ${main.length} bytes, ${compressed} bytes gzipped; initial load: ${eagerTotal} bytes gzipped across ${eager.size} scripts (${eagerList}); checked ${scripts.length} scripts`,
 );

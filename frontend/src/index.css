@@ -513,6 +513,13 @@ a {
   .energy-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-content { --plan-height: max(220px, calc(100dvh - 420px)); }
 }
+.plan-room-strip {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  /* The selection ring is drawn outside the chips. */
+  padding-block: 3px;
+}
+.plan-room-strip::-webkit-scrollbar { display: none; }
 .action-toast {
   position: absolute;
   bottom: calc(72px + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));

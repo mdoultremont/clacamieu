@@ -21,7 +21,7 @@ import {
 } from "../room-card";
 import type { ServiceAction } from "../types";
 import { areaIcon } from "./area-icon";
-import { RoomHeaterChip } from "./room-heating";
+import { RoomHeaterChip } from "./room-heater-chip";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 

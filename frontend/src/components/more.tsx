@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
   House,
@@ -32,7 +32,7 @@ import {
   ItemTitle,
 } from "./ui/item";
 import type { ComfortView } from "../comfort-view";
-import type { GardenView } from "../garden-view";
+import { buildGardenView, type GardenView } from "../garden-view";
 import { Skeleton } from "./ui/skeleton";
 import { Switch } from "./ui/switch";
 
@@ -40,6 +40,12 @@ type PreferenceState =
   | { status: "loading" }
   | { status: "error" }
   | { status: "ready" | "saving"; value: CorePreferences };
+
+/** More with the garden summary built here, off the Home bundle. */
+export function MoreScreen(props: Omit<Parameters<typeof More>[0], "garden">) {
+  const garden = useMemo(() => buildGardenView(props.hass), [props.hass]);
+  return <More {...props} garden={garden} />;
+}
 
 export function More({
   hass,

@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { HassLike } from "./types";
@@ -583,4 +583,144 @@ it("navigates to Security and emits a composed camera event from the panel", asy
   } finally {
     document.body.removeEventListener("hass-more-info", listener);
   }
+});
+
+describe("app shell resilience", () => {
+  const roomHass = () => {
+    const hass = fixture();
+    hass.states["sensor.room_a_temperature"] = {
+      entity_id: "sensor.room_a_temperature",
+      state: "20",
+      attributes: { device_class: "temperature" },
+      last_changed: "",
+      last_updated: "",
+      context: { id: "test", parent_id: null, user_id: null },
+    };
+    hass.entities["sensor.room_a_temperature"] = {
+      entity_id: "sensor.room_a_temperature",
+      area_id: "room_a",
+    };
+    return hass;
+  };
+  it("opens a new screen at the top and returns to the scroll position on Back", async () => {
+    const panel = await mount(roomHass());
+    const shadow = panel.shadowRoot!;
+    const scroller = shadow.querySelector<HTMLElement>(".page-scroll")!;
+    await act(async () => {
+      scroller.scrollTop = 240;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => {
+      (shadow.querySelector('[aria-label="Open Room A"]') as HTMLElement).click();
+    });
+    expect(shadow.querySelector("h1")?.textContent).toBe("Room A");
+    expect(scroller.scrollTop).toBe(0);
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    await act(async () => {
+      history.back();
+      await popped;
+      panel.route = { prefix: "/clacamieu", path: "" };
+    });
+    expect(shadow.querySelector("h1")?.textContent).toBe("Home");
+    expect(scroller.scrollTop).toBe(240);
+    // Tapping through to the room again is a new visit, from the top.
+    await act(async () => {
+      (shadow.querySelector('[aria-label="Open Room A"]') as HTMLElement).click();
+    });
+    expect(scroller.scrollTop).toBe(0);
+  });
+  it("closes an action error by itself after six seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const hass = fixture();
+      hass.states["switch.example"] = {
+        entity_id: "switch.example",
+        state: "off",
+        attributes: { friendly_name: "Example switch" },
+        last_changed: "",
+        last_updated: "",
+        context: { id: "test", parent_id: null, user_id: null },
+      };
+      hass.callWS = vi.fn().mockResolvedValue({
+        home_cards: [
+          {
+            id: "e",
+            type: "entities",
+            title: "Devices",
+            entity_ids: ["switch.example"],
+          },
+        ],
+        rooms: [],
+      });
+      hass.callService = vi.fn().mockRejectedValue(new Error("offline"));
+      const panel = await mount(hass);
+      const shadow = panel.shadowRoot!;
+      await act(async () => {
+        (shadow.querySelector("label[for]") as HTMLLabelElement).click();
+      });
+      const toast = () => shadow.querySelector(".action-toast");
+      expect(toast()?.textContent).toContain("The action failed");
+      expect(toast()?.querySelector('[aria-label="Close"]')).not.toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(5900));
+      expect(toast()).not.toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(toast()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps the tab bar when a screen crashes, and recovers on retry", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const hass = fixture();
+    hass.states["camera.example"] = {
+      entity_id: "camera.example",
+      state: "idle",
+      attributes: {
+        friendly_name: "Example camera",
+        entity_picture: "/api/camera_proxy/camera.example",
+      },
+      last_changed: "",
+      last_updated: "",
+      context: { id: "test", parent_id: null, user_id: null },
+    };
+    hass.hassUrl = () => {
+      throw new Error("boom");
+    };
+    const panel = await mount(hass);
+    const shadow = panel.shadowRoot!;
+    const tab = (name: string) =>
+      Array.from(shadow.querySelectorAll<HTMLButtonElement>("nav button")).find(
+        (button) => button.textContent?.includes(name),
+      )!;
+    await act(async () => tab("Security").click());
+    const alert = shadow.querySelector('.page-content [role="alert"]')!;
+    expect(alert.textContent).toContain("Maison ran into a problem");
+    expect(shadow.querySelectorAll("nav button")).toHaveLength(5);
+    expect(log).toHaveBeenCalled();
+    // Leaving the broken screen clears the failure.
+    await act(async () => tab("Home").click());
+    expect(shadow.querySelector('[role="alert"]')).toBeNull();
+    expect(shadow.querySelector("h1")?.textContent).toBe("Home");
+    await act(async () => tab("Security").click());
+    await act(async () => {
+      panel.hass = { ...hass, hassUrl: (path: string) => path };
+    });
+    await act(async () =>
+      Array.from(shadow.querySelectorAll('[role="alert"] button'))
+        .find((button) => button.textContent === "Try again")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+    expect(shadow.querySelector('[role="alert"]')).toBeNull();
+    expect(shadow.querySelector("h1")?.textContent).toBe("Security");
+    log.mockRestore();
+  });
+});
+
+// The app loads these screens on demand; a loaded module renders at once.
+beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
 });

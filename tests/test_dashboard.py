@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
 from pytest_homeassistant_custom_component.typing import (
     ClientSessionGenerator,
     WebSocketGenerator,
@@ -68,6 +68,34 @@ async def _ws(
     )
     await client.send_json_auto_id(message)
     return await client.receive_json()
+
+
+async def _set_cycle_appliances(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+    *entity_ids: str,
+) -> None:
+    """Give a Laundry room the cycle display for each entity."""
+    area = area_registry.async_get_or_create("Laundry")
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": [
+                {
+                    "area_id": area.id,
+                    "entities": [
+                        {"entity_id": entity_id, "display": "cycle"}
+                        for entity_id in entity_ids
+                    ],
+                }
+            ],
+        },
+    )
+    assert saved["success"]
 
 
 async def test_flow_creates_a_single_dashboard_entry(
@@ -953,10 +981,12 @@ async def test_any_user_dismisses_a_finished_cycle_for_every_device(
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
     hass_read_only_access_token: str,
+    area_registry: ar.AreaRegistry,
 ) -> None:
     """A dismissal keeps the latest cycle end and survives settings updates."""
     hass.states.async_set("switch.washer", "on")
     entry = await _setup_dashboard(hass)
+    await _set_cycle_appliances(hass, hass_ws_client, area_registry, "switch.washer")
     empty = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
     assert empty["result"] == {"dismissed": {}}
 
@@ -989,7 +1019,7 @@ async def test_any_user_dismisses_a_finished_cycle_for_every_device(
     )
     await hass.async_block_till_done()
     assert hass_storage["clacamieu.dashboard"]["data"] == {
-        "revision": 1,
+        "revision": 2,
         "home_cards": [],
         "rooms": None,
         "security": None,
@@ -1021,10 +1051,14 @@ async def test_cycle_dismissal_rejects_unknown_entities_and_bad_times(
     hass_ws_client: WebSocketGenerator,
     message: dict[str, Any],
     code: str,
+    area_registry: ar.AreaRegistry,
 ) -> None:
     """Only existing entities and valid timestamps are stored."""
     hass.states.async_set("switch.washer", "on")
     await _setup_dashboard(hass)
+    await _set_cycle_appliances(
+        hass, hass_ws_client, area_registry, "switch.washer", "switch.missing"
+    )
     result = await _ws(
         hass,
         hass_ws_client,
@@ -1037,11 +1071,14 @@ async def test_cycle_dismissal_rejects_unknown_entities_and_bad_times(
 
 @pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
 async def test_cycle_dismissal_rejects_a_cycle_that_ends_in_the_future(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
 ) -> None:
     """A phone's clock may run a few minutes ahead, and no further."""
     hass.states.async_set("switch.washer", "on")
     await _setup_dashboard(hass)
+    await _set_cycle_appliances(hass, hass_ws_client, area_registry, "switch.washer")
     now = datetime(2026, 11, 8, 12, tzinfo=UTC)
 
     async def dismiss(ended: datetime) -> dict[str, Any]:
@@ -1113,6 +1150,82 @@ async def test_cycle_dismissal_keeps_to_the_configured_cycle_appliances(
     assert (await dismiss("switch.lamp"))["error"]["code"] == "invalid_format"
     assert (await dismiss("switch.washer"))["result"] == {
         "dismissed": {"switch.washer": "2026-11-08T10:15:00+00:00"}
+    }
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycle_dismissal_needs_a_configured_cycle_appliance(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Without any cycle appliance in the settings, nothing can be dismissed."""
+    hass.states.async_set("switch.washer", "on")
+    await _setup_dashboard(hass)
+    rejected = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/cycle/dismiss",
+            "entity_id": "switch.washer",
+            "ended_at": "2026-11-08T10:15:00Z",
+        },
+    )
+    assert rejected["error"]["code"] == "invalid_format"
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
+    assert read_back["result"] == {"dismissed": {}}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycles_keep_to_the_entities_a_user_can_read(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_user: MockUser,
+    hass_read_only_access_token: str,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """A restricted user neither sees nor dismisses another entity's cycle."""
+    hass.states.async_set("switch.washer", "on")
+    hass.states.async_set("switch.dryer", "on")
+    await _setup_dashboard(hass)
+    await _set_cycle_appliances(
+        hass, hass_ws_client, area_registry, "switch.washer", "switch.dryer"
+    )
+    hass_read_only_user.mock_policy(
+        {"entities": {"entity_ids": {"switch.dryer": {"read": True}}}}
+    )
+
+    async def dismiss(entity_id: str, token: str | None = None) -> dict[str, Any]:
+        return await _ws(
+            hass,
+            hass_ws_client,
+            {
+                "type": "clacamieu/dashboard/cycle/dismiss",
+                "entity_id": entity_id,
+                "ended_at": "2026-11-08T10:15:00Z",
+            },
+            token,
+        )
+
+    ended = "2026-11-08T10:15:00+00:00"
+    assert (await dismiss("switch.washer"))["result"] == {
+        "dismissed": {"switch.washer": ended}
+    }
+    denied = await dismiss("switch.washer", hass_read_only_access_token)
+    assert denied["error"]["code"] == "unauthorized"
+    # An entity the user cannot read answers the same whether or not it exists.
+    hidden = await dismiss("switch.missing", hass_read_only_access_token)
+    assert hidden["error"]["code"] == "unauthorized"
+    allowed = await dismiss("switch.dryer", hass_read_only_access_token)
+    assert allowed["result"] == {"dismissed": {"switch.dryer": ended}}
+    restricted = await _ws(
+        hass,
+        hass_ws_client,
+        {"type": "clacamieu/dashboard/cycles"},
+        hass_read_only_access_token,
+    )
+    assert restricted["result"] == {"dismissed": {"switch.dryer": ended}}
+    everything = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
+    assert everything["result"] == {
+        "dismissed": {"switch.washer": ended, "switch.dryer": ended}
     }
 
 

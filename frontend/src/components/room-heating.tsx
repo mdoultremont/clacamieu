@@ -1,4 +1,4 @@
-import { Flame, Minus, Plus, Power, Thermometer } from "lucide-react";
+import { Flame, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { messages } from "../i18n";
@@ -10,6 +10,7 @@ import {
   type RoomHeater,
 } from "../room-heating";
 import type { ServiceAction } from "../types";
+import { heaterStatusLabel } from "./room-heater-chip";
 import { RouteLink } from "./route-link";
 import { Tray } from "./tray";
 import {
@@ -29,16 +30,6 @@ type ActionProps = {
 const STEP_DEBOUNCE_MS = 350;
 /** How long a sent target stands in for a valve that stays silent. */
 const COMMIT_SETTLE_MS = 30_000;
-
-function heaterStatusLabel(heater: RoomHeater, language: string): string {
-  const t = messages(language);
-  if (!heater.available) return t.unavailable;
-  if (heater.off) return t.heatingOff;
-  if (heater.heating) return t.heatingActive;
-  if (heater.away) return t.heatingAway;
-  if (heater.hvacAction === "idle") return t.heatingIdle;
-  return t.heatingOn;
-}
 
 function modeLabel(mode: HeaterModeOption["key"], language: string): string {
   const t = messages(language);
@@ -245,43 +236,11 @@ function ModeBar({
   );
 }
 
-function summarizeHeaters(heaters: RoomHeater[], language: string) {
-  const t = messages(language);
-  const available = heaters.filter((h) => h.available);
-  if (!available.length) {
-    return {
-      heating: false,
-      off: false,
-      unavailable: true,
-      text: "—",
-    };
-  }
-  const anyHeating = available.some((h) => h.heating);
-  const allOff = available.every((h) => h.off);
-  const primary =
-    available.find((h) => h.heating) ??
-    available.find((h) => !h.off) ??
-    available[0];
-  const baseText = allOff
-    ? t.heatingOff
-    : primary.targetDisplay !== null
-      ? `→ ${primary.targetDisplay}°`
-      : heaterStatusLabel(primary, language);
-  const text =
-    heaters.length > 1 && !allOff ? `${baseText} · ${heaters.length}` : baseText;
-  return {
-    heating: anyHeating,
-    off: allOff,
-    unavailable: false,
-    text,
-  };
-}
-
 /**
- * Compact heating target chip for Home tiles and Pièces large cards.
- * Tapping opens a bottom drawer with large +/- controls and mode selection.
+ * The bottom drawer a heating chip opens: large +/- controls and the modes
+ * of each heater in the room.
  */
-export function RoomHeaterChip({
+export function RoomHeaterDrawer({
   roomId,
   roomName,
   roomTemperature,
@@ -289,19 +248,18 @@ export function RoomHeaterChip({
   language,
   isBusy,
   onAction,
-  className,
+  open,
+  onOpenChange,
 }: {
   roomId: string;
   roomName: string;
   roomTemperature: string | null;
   heaters: RoomHeater[];
   language: string;
-  className?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 } & ActionProps) {
-  const [open, setOpen] = useState(false);
-  if (!heaters.length) return null;
   const t = messages(language);
-  const summary = summarizeHeaters(heaters, language);
   const single = heaters.length === 1 ? heaters[0] : null;
   const showValveTemp =
     single &&
@@ -319,101 +277,77 @@ export function RoomHeaterChip({
       : "";
 
   return (
-    <>
-      <button
-        type="button"
-        aria-label={`${t.heatingControls(roomName)} (${summary.text})`}
-        onClick={() => setOpen(true)}
-        className={cn(
-          "relative z-20 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums outline-none transition-[background-color,color,scale] focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-['']",
-          summary.heating
-            ? "border-heat/20 bg-heat-soft text-heat"
-            : "border-border/60 bg-muted text-muted-foreground",
-          summary.unavailable && "opacity-60",
-          className,
-        )}
-      >
-        {summary.heating ? (
-          <Flame className="size-3.5 shrink-0" aria-hidden />
-        ) : summary.off ? (
-          <Power className="size-3.5 shrink-0" aria-hidden />
-        ) : (
-          <Thermometer className="size-3.5 shrink-0" aria-hidden />
-        )}
-        <span>{summary.text}</span>
-      </button>
-      <Drawer open={open} onOpenChange={setOpen}>
-        <DrawerContent className="config-drawer">
-          <DrawerHeader className="group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <DrawerTitle className="truncate text-base">
-                  {roomName}
-                </DrawerTitle>
-                {subtitle && (
-                  <DrawerDescription className="mt-0.5 tabular-nums">
-                    {subtitle}
-                  </DrawerDescription>
-                )}
-              </div>
-              {single && <StatusPill heater={single} language={language} />}
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent className="config-drawer">
+        <DrawerHeader className="group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <DrawerTitle className="truncate text-base">
+                {roomName}
+              </DrawerTitle>
+              {subtitle && (
+                <DrawerDescription className="mt-0.5 tabular-nums">
+                  {subtitle}
+                </DrawerDescription>
+              )}
             </div>
-          </DrawerHeader>
-          <DrawerBody>
-            {single ? (
-              <DrawerHeaterControls
-                heater={single}
-                language={language}
-                isBusy={isBusy}
-                onAction={onAction}
-              />
-            ) : (
-              <div className="space-y-3">
-                {heaters.map((heater) => (
-                  <div
-                    key={heater.id}
-                    className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="line-clamp-2 font-medium">
-                          {heater.name}
-                        </p>
-                        {heater.currentDisplay !== null &&
-                          !sameTemperature(
-                            roomTemperature,
-                            heater.currentTemperature,
-                          ) && (
-                            <p className="text-xs tabular-nums text-muted-foreground">
-                              {t.heatingValveTemp(heater.currentDisplay)}
-                            </p>
-                          )}
-                      </div>
-                      <StatusPill heater={heater} language={language} />
+            {single && <StatusPill heater={single} language={language} />}
+          </div>
+        </DrawerHeader>
+        <DrawerBody>
+          {single ? (
+            <DrawerHeaterControls
+              heater={single}
+              language={language}
+              isBusy={isBusy}
+              onAction={onAction}
+            />
+          ) : (
+            <div className="space-y-3">
+              {heaters.map((heater) => (
+                <div
+                  key={heater.id}
+                  className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="line-clamp-2 font-medium">
+                        {heater.name}
+                      </p>
+                      {heater.currentDisplay !== null &&
+                        !sameTemperature(
+                          roomTemperature,
+                          heater.currentTemperature,
+                        ) && (
+                          <p className="text-xs tabular-nums text-muted-foreground">
+                            {t.heatingValveTemp(heater.currentDisplay)}
+                          </p>
+                        )}
                     </div>
-                    <DrawerHeaterControls
-                      heater={heater}
-                      language={language}
-                      isBusy={isBusy}
-                      onAction={onAction}
-                    />
+                    <StatusPill heater={heater} language={language} />
                   </div>
-                ))}
-              </div>
-            )}
-            <div className="text-center">
-              <RouteLink
-                route={{ screen: "room", areaId: roomId }}
-                onClick={() => setOpen(false)}
-                className="inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {t.heatingOpenRoom}
-              </RouteLink>
+                  <DrawerHeaterControls
+                    heater={heater}
+                    language={language}
+                    isBusy={isBusy}
+                    onAction={onAction}
+                  />
+                </div>
+              ))}
             </div>
-          </DrawerBody>
-        </DrawerContent>
-      </Drawer>
-    </>
+          )}
+          <div className="text-center">
+            <RouteLink
+              route={{ screen: "room", areaId: roomId }}
+              onClick={() => onOpenChange(false)}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {t.heatingOpenRoom}
+            </RouteLink>
+          </div>
+        </DrawerBody>
+      </DrawerContent>
+    </Drawer>
   );
 }
 
