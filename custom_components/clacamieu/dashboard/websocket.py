@@ -93,6 +93,12 @@ def _metres(minimum: float, maximum: float) -> vol.All:
     return vol.All(_real, vol.Range(min=minimum, max=maximum), vol.Coerce(float))
 
 
+def _integer(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise vol.Invalid("Expected an integer")
+    return value
+
+
 def _rotation(value: object) -> int:
     # 90.0 and True equal 90 and 1, so membership alone would let them through.
     if isinstance(value, bool) or not isinstance(value, int):
@@ -317,7 +323,7 @@ def ws_get_config(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): COMMAND_UPDATE_CONFIG,
-        vol.Optional("expected_revision"): vol.All(int, vol.Range(min=0)),
+        vol.Optional("expected_revision"): vol.All(_integer, vol.Range(min=0)),
         vol.Required(CONF_HOME_CARDS): vol.Any(
             None, vol.All([CARD_SCHEMA], vol.Length(max=MAX_CARDS), _unique("id"))
         ),
@@ -347,6 +353,12 @@ async def ws_update_config(
         for room in floor["rooms"]
         if "area_id" in room
     ]
+    area_ids.extend(
+        area_id
+        for card in msg[CONF_HOME_CARDS] or []
+        if card["type"] == "rooms"
+        for area_id in card.get("area_ids") or []
+    )
     if unknown := [
         area_id
         for area_id in dict.fromkeys(area_ids)
@@ -358,12 +370,12 @@ async def ws_update_config(
             f"Unknown areas: {', '.join(unknown)}",
         )
         return
-    if not await runtime.async_update(msg):
+    if (snapshot := await runtime.async_update(msg)) is None:
         connection.send_error(
             msg["id"], "conflict", "Dashboard settings changed. Reload and retry."
         )
         return
-    connection.send_result(msg["id"], runtime.config.as_dict())
+    connection.send_result(msg["id"], snapshot)
 
 
 @websocket_api.websocket_command({vol.Required("type"): COMMAND_GET_CYCLES})
@@ -419,8 +431,8 @@ async def ws_dismiss_cycle(
             "A cycle cannot end in the future",
         )
         return
-    await runtime.async_dismiss_cycle(msg["entity_id"], msg["ended_at"])
-    connection.send_result(msg["id"], {"dismissed": dict(runtime.cycle_dismissals)})
+    dismissed = await runtime.async_dismiss_cycle(msg["entity_id"], msg["ended_at"])
+    connection.send_result(msg["id"], {"dismissed": dismissed})
 
 
 def _runtime(hass: HomeAssistant) -> DashboardRuntime | None:

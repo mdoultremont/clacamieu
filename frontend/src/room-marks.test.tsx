@@ -47,11 +47,11 @@ const battery = () =>
   container.querySelector<HTMLElement>('[aria-label="Battery 5 %"]')!;
 
 it.each<[MarkDetail, boolean]>([
-  ["full", false],
+  ["full", true],
   ["count", true],
   ["icons", true],
 ])(
-  "tints the low battery once its level is left out (%s)",
+  "tints the low battery in every presentation (%s)",
   async (detail, tinted) => {
     await render(<RoomMarks room={room} language="en" detail={detail} />);
     expect(battery().textContent).toBe(detail === "full" ? "5 %" : "");

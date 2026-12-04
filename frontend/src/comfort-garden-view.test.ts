@@ -93,7 +93,7 @@ describe("comfort climate", () => {
       ],
     };
     expect(buildComfortView(hass, config)).toMatchObject({
-      temperature: "21°C",
+      temperature: "21,0°C",
       humidity: "60 %",
       rooms: [
         { id: "room_b", temperature: 22 },
@@ -108,7 +108,7 @@ describe("comfort climate", () => {
         ...automatic,
         rooms: [{ area_id: "room_a", hidden: true }, { area_id: "room_b" }],
       }).temperature,
-    ).toBe("24°C");
+    ).toBe("24,0°C");
   });
   it.each([
     ["39.9", "Sec", false],
@@ -185,7 +185,7 @@ describe("comfort climate", () => {
     addSensor(hass, "sensor.b_humidity", "unavailable", "room_b", {
       device_class: "humidity",
     });
-    expect(buildComfortView(hass, automatic).rooms[1]).toMatchObject({
+    expect(buildComfortView({ ...hass }, automatic).rooms[1]).toMatchObject({
       id: "room_b",
       temperature: null,
       humidity: null,
@@ -246,7 +246,7 @@ describe("garden", () => {
     });
     expect(buildGardenView(hass).weather).toMatchObject({
       id: "weather.example",
-      temperature: "52°F",
+      temperature: "52,0°F",
       humidity: "86 %",
       condition: "Nuageux",
       daily: true,
@@ -340,8 +340,8 @@ describe("garden", () => {
     expect(view[0]).toMatchObject({
       day: "jeu.",
       condition: "Pluvieux",
-      high: "12°C",
-      low: "5°C",
+      high: "12,0°C",
+      low: "5,0°C",
     });
     expect(
       buildForecastView(

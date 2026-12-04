@@ -158,8 +158,11 @@ export function RoomMarks({
           icon={BatteryLow}
           label={t.lowBattery(room.battery.value)}
           text={detail === "full" ? room.battery.value : null}
-          // Without its level beside it, the icon alone has to stand out.
-          className={detail === "full" ? undefined : "text-destructive"}
+          className={
+            room.battery.level <= 10 || detail !== "full"
+              ? "text-destructive"
+              : undefined
+          }
         />
       )}
     </div>

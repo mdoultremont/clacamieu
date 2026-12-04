@@ -33,7 +33,7 @@ import { useEnergyToday } from "../use-energy";
 import { climateTrend, type ClimateTrend } from "../climate-trend";
 import { useClimateHistory } from "../use-climate-history";
 import type { RoomLighting } from "../room-lighting";
-import { AirMeter } from "./air-meter";
+import { AirMeter, co2Scale, meterPercent } from "./air-meter";
 import { entityIcons } from "./entity-icon";
 import { SensorRows } from "./sensor-rows";
 import { RoomCustomization } from "./room-customization";
@@ -86,8 +86,15 @@ export function Room({
   const lights = shown(view.lights);
   const devices = shown(view.devices);
   const sensors = shown(view.sensors).sort(
-    (a, b) => Number(b.active) - Number(a.active),
+    (a, b) =>
+      Number(b.available) - Number(a.available) ||
+      Number(b.active) - Number(a.active),
   );
+  const unavailable = sensors.filter((sensor) => !sensor.available);
+  const visibleSensors =
+    unavailable.length > 1
+      ? sensors.filter((sensor) => sensor.available)
+      : sensors;
   const today = useEnergyToday(
     hass,
     devices.flatMap((device) =>
@@ -236,7 +243,10 @@ export function Room({
             )
           }
           info={
-            [view.comfort, view.outdoor && `${t.outside} ${view.outdoor}`]
+            [
+              (!view.air || view.air === "good") && view.comfort,
+              view.outdoor && `${t.outside} ${view.outdoor}`,
+            ]
               .filter(Boolean)
               .join(" · ") || undefined
           }
@@ -258,12 +268,27 @@ export function Room({
           <h2 className="px-1 text-xs font-medium text-muted-foreground">
             {t.sensors}
           </h2>
-          <SensorRows
-            sensors={sensors}
-            hass={hass}
-            now={now}
-            onMoreInfo={onMoreInfo}
-          />
+          {visibleSensors.length > 0 && (
+            <SensorRows
+              sensors={visibleSensors}
+              hass={hass}
+              now={now}
+              onMoreInfo={onMoreInfo}
+            />
+          )}
+          {unavailable.length > 1 && (
+            <details>
+              <summary className="cursor-pointer px-2 py-3 text-sm text-muted-foreground">
+                {t.unavailableSensors(unavailable.length)}
+              </summary>{" "}
+              <SensorRows
+                sensors={unavailable}
+                hass={hass}
+                now={now}
+                onMoreInfo={onMoreInfo}
+              />
+            </details>
+          )}
         </section>
       )}
       {onCustomize && (
@@ -664,7 +689,10 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
           style={{ gridTemplateColumns: `repeat(${readings.length}, 1fr)` }}
         >
           {readings.map((sensor) => (
-            <div key={sensor.label} className="min-w-0 px-3 first:pl-0 last:pr-0">
+            <div
+              key={sensor.label}
+              className="min-w-0 px-3 first:pl-0 last:pr-0"
+            >
               <dt className="truncate text-xs text-muted-foreground">
                 {t[sensor.label]}
               </dt>
@@ -688,7 +716,9 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
         </dl>
       )}
       {co2 && (
-        <div className={cn("space-y-2", readings.length > 0 && "border-t pt-4")}>
+        <div
+          className={cn("space-y-2", readings.length > 0 && "border-t pt-4")}
+        >
           <div className="flex items-baseline justify-between gap-3">
             <p className="text-xs text-muted-foreground">{t.co2}</p>
             {view.air && (
@@ -717,11 +747,18 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
             <Trend trend={trend(co2)} language={hass.language} />
           </div>
           <AirMeter ppm={co2.raw} />
-          <div className="flex justify-between text-[0.625rem] tabular-nums text-muted-foreground">
-            <span>400</span>
-            <span>800</span>
-            <span>1200</span>
-            <span>2000</span>
+          <div className="relative h-4 text-[0.625rem] tabular-nums text-muted-foreground">
+            {[co2Scale.min, ...co2Scale.zones.map((zone) => zone.until)].map(
+              (tick) => (
+                <span
+                  key={tick}
+                  className="absolute -translate-x-1/2 first:translate-x-0 last:-translate-x-full"
+                  style={{ left: `${meterPercent(tick, co2Scale)}%` }}
+                >
+                  {tick}
+                </span>
+              ),
+            )}
           </div>
         </div>
       )}

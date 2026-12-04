@@ -1,3 +1,4 @@
+import { hassIndex } from "./hass-index";
 import type { AreaEntry, HassEntity, HassLike, RoomConfig } from "./types";
 
 export const climateSensors = [
@@ -43,7 +44,7 @@ export function areaSensor(
   areaId: string,
   deviceClass: string,
 ): HassEntity | undefined {
-  const matches = Object.values(hass.states).filter(
+  const matches = (hassIndex(hass).area.get(areaId) ?? []).filter(
     (entity) =>
       entity.entity_id.startsWith("sensor.") &&
       entity.attributes.device_class === deviceClass &&
@@ -51,16 +52,14 @@ export function areaSensor(
         deviceClass === "temperature" &&
         derivedTemperature.test(entity.entity_id)
       ) &&
-      entityArea(hass, entity.entity_id) === areaId &&
       !hass.entities[entity.entity_id]?.hidden &&
       !hass.entities[entity.entity_id]?.entity_category,
   );
   if (deviceClass !== "temperature" || matches.length <= 1) return matches[0];
   // Prefer a dedicated room thermometer over a radiator valve's own sensor.
   const climateDevices = new Set(
-    Object.keys(hass.states)
-      .filter((id) => id.startsWith("climate."))
-      .map((id) => hass.entities[id]?.device_id)
+    (hassIndex(hass).domain.get("climate") ?? [])
+      .map((entity) => hass.entities[entity.entity_id]?.device_id)
       .filter((id): id is string => Boolean(id)),
   );
   return (

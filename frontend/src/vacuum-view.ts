@@ -1,6 +1,6 @@
 import type { HistoryPoint } from "./climate-trend";
 import { numeric } from "./home-view";
-import { en, locale, messages, translatedState } from "./i18n";
+import { en, locale, messages, translatedState, numberFormat } from "./i18n";
 import {
   vacuumSections,
   type DashboardConfig,
@@ -215,9 +215,7 @@ export function buildVacuumView(
         );
   if (!vacuum) return null;
   const t = messages(hass.language);
-  const number = new Intl.NumberFormat(locale(hass.language), {
-    maximumFractionDigits: 1,
-  });
+  const number = numberFormat(hass.language, 0, 1);
   const deviceId = hass.entities[vacuum.entity_id]?.device_id;
   const siblings = deviceId
     ? Object.values(hass.states).filter(

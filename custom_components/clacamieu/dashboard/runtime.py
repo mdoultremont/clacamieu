@@ -65,17 +65,17 @@ class DashboardRuntime:
         """Return the revision of the last persisted configuration."""
         return self.config.revision
 
-    async def async_update(self, changes: dict[str, Any]) -> bool:
+    async def async_update(self, changes: dict[str, Any]) -> dict[str, Any] | None:
         """Merge settings against the latest snapshot under the write lock."""
         async with self._lock:
             if changes.get("expected_revision", self.revision) != self.revision:
-                return False
+                return None
             config = DashboardConfig.from_dict(
                 {**self.config.as_dict(), **changes, "revision": self.revision + 1}
             )
             await self._async_save(config, self.cycle_dismissals)
             self.config = config
-            return True
+            return config.as_dict()
 
     @property
     def cycle_entity_ids(self) -> frozenset[str]:
@@ -87,7 +87,9 @@ class DashboardRuntime:
             if entity.get("display") == "cycle"
         )
 
-    async def async_dismiss_cycle(self, entity_id: str, ended_at: datetime) -> None:
+    async def async_dismiss_cycle(
+        self, entity_id: str, ended_at: datetime
+    ) -> dict[str, str]:
         """Hide a cycle appliance's finished cycle until a later one ends."""
         ended = dt_util.as_utc(ended_at)
         async with self._lock:
@@ -99,7 +101,7 @@ class DashboardRuntime:
             except ValueError:
                 parsed = None
             if parsed is not None and parsed.tzinfo is not None and parsed >= ended:
-                return
+                return dict(self.cycle_dismissals)
             dismissals = {**self.cycle_dismissals, entity_id: ended.isoformat()}
             if len(dismissals) > MAX_CYCLE_DISMISSALS:
                 # ISO timestamps in UTC sort by time; malformed ones go first.
@@ -111,6 +113,7 @@ class DashboardRuntime:
                     del dismissals[key]
             await self._async_save(self.config, dismissals)
             self.cycle_dismissals = dismissals
+            return dict(dismissals)
 
     async def _async_save(
         self, config: DashboardConfig, dismissals: dict[str, str]

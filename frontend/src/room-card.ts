@@ -1,13 +1,13 @@
+import { hassIndex } from "./hass-index";
 import { roomPerception } from "./comfort-view";
 import { areaHealth, buildDeviceHealth, type DeviceHealth } from "./device-health";
 import { numeric, plugReadings, resolveDashboardConfig } from "./home-view";
-import { locale, messages } from "./i18n";
+import { messages, numberFormat } from "./i18n";
 import { formatEnergy, formatWatts } from "./plug-power-view";
 import { buildRoomHeaters, type RoomHeater } from "./room-heating";
 import { airLevel, buildRoomLighting, type RoomLighting } from "./room-lighting";
 import {
   areaSensor,
-  entityArea,
   isOutdoorArea,
   resolveRoomSensors,
 } from "./room-sensors";
@@ -171,24 +171,18 @@ function buildRoomCard(
   const area = hass.areas[room.area_id];
   if (!area) return null;
   const format = (value: number | null, digits = 0) =>
-    value === null
-      ? null
-      : new Intl.NumberFormat(locale(hass.language), {
-          minimumFractionDigits: digits,
-          maximumFractionDigits: digits,
-        }).format(value);
+    value === null ? null : numberFormat(hass.language, digits).format(value);
   const [temperature, humidity, co2] = resolveRoomSensors(hass, room).map(
     ({ entity }) => numeric(entity?.state),
   );
   const level = airLevel(co2);
   const t = messages(hass.language);
   const { offline, lowestBattery } = areaHealth(health, area.area_id);
-  const lights = Object.values(hass.states).filter(
+  const lights = (hassIndex(hass).area.get(area.area_id) ?? []).filter(
     (entity) =>
       entity.entity_id.startsWith("light.") &&
       !hass.entities[entity.entity_id]?.hidden &&
-      !hass.entities[entity.entity_id]?.entity_category &&
-      entityArea(hass, entity.entity_id) === area.area_id,
+      !hass.entities[entity.entity_id]?.entity_category,
   );
   const lit = lights.filter((entity) => entity.state === "on");
   const litMembers = lit.filter(

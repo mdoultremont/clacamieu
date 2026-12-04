@@ -42,6 +42,12 @@ function fixture(): HassLike {
     };
     entities[id] = { entity_id: id, device_id: device };
   };
+  add(
+    "sensor.air",
+    "1312",
+    { device_class: "carbon_dioxide", unit_of_measurement: "ppm" },
+    "lamp",
+  );
   add("light.lamp", "on", { friendly_name: "Lamp" }, "lamp");
   add("switch.oven", "on", { friendly_name: "Oven" }, "oven");
   add(
@@ -101,8 +107,8 @@ const config: DashboardConfig = {
 
 async function mount(
   onCustomize?: (entities: RoomEntityConfig[]) => Promise<void>,
+  hass = fixture(),
 ) {
-  const hass = fixture();
   container = document.createElement("div");
   portal = document.createElement("div");
   document.body.append(container, portal);
@@ -129,6 +135,55 @@ const switches = () =>
   Array.from(container.querySelectorAll('[role="switch"]')).map((element) =>
     element.getAttribute("aria-label"),
   );
+
+it("places CO₂ thresholds on the indicator's linear scale", async () => {
+  await mount();
+  for (const [label, left] of [
+    ["800", "25%"],
+    ["1200", "50%"],
+  ]) {
+    const tick = [...container.querySelectorAll("span")].find(
+      (node) => node.textContent === label,
+    );
+    expect(tick?.style.left).toBe(left);
+  }
+});
+
+it("folds unavailable sensors below working sensors and omits the conflicting comfort footer", async () => {
+  const hass = fixture();
+  for (const [id, state] of [
+    ["door", "off"],
+    ["offline_a", "unavailable"],
+    ["offline_b", "unknown"],
+  ]) {
+    const entity_id = `binary_sensor.${id}`;
+    hass.states[entity_id] = {
+      ...hass.states["binary_sensor.window"],
+      entity_id,
+      state,
+      attributes: { device_class: "door", friendly_name: id },
+    };
+    hass.entities[entity_id] = { entity_id, area_id: "kitchen" };
+  }
+  hass.states["sensor.humidity"] = {
+    ...hass.states["sensor.air"],
+    entity_id: "sensor.humidity",
+    state: "50",
+    attributes: { device_class: "humidity" },
+  };
+  hass.entities["sensor.humidity"] = {
+    entity_id: "sensor.humidity",
+    area_id: "kitchen",
+  };
+  await mount(undefined, hass);
+  const section = container.querySelector('section[aria-label="Sensors"]')!;
+  expect(section.querySelector("button")?.textContent).toContain("door");
+  const folded = section.querySelector("details")!;
+  expect(folded.open).toBe(false);
+  expect(folded.querySelector("summary")?.textContent).toBe("2 unavailable");
+  expect(folded.querySelectorAll("button")).toHaveLength(2);
+  expect(container.textContent).not.toContain("Comfortable");
+});
 
 describe("room customization", () => {
   it("shows a power reading in place of a toggle and leaves hidden elements out", async () => {

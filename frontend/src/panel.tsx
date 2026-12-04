@@ -25,8 +25,11 @@ export class ClacamieuPanel extends HTMLElement {
   });
   private root?: Root;
   private media?: MediaQueryList;
+  private dark?: boolean;
   private updateTheme = () => {
     const dark = this.hass?.themes?.darkMode ?? this.media?.matches ?? false;
+    if (!this.shadowRoot || dark === this.dark) return;
+    this.dark = dark;
     this.dataset.theme = dark ? "dark" : "light";
     this.shadowRoot
       ?.querySelectorAll("#root, #portal-container")

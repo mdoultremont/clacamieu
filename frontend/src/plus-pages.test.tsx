@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { HassLike } from "./types";
@@ -293,4 +293,9 @@ it("starts nothing when the rewritten sequence doesn't hold", async () => {
     "The new cleaning order didn't apply, so nothing started.",
   );
   expect(shadow.textContent).toContain("1 Kitchen, 2 Study");
+});
+
+beforeAll(async () => {
+  await import("./components/system");
+  await import("./components/vacuum");
 });

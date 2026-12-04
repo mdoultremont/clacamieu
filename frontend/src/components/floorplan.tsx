@@ -6,7 +6,14 @@ import {
   Power,
   ZoomOut,
 } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "cn";
 import lampSprite from "../assets/floorplan/lamp.webp";
 import {
@@ -42,14 +49,20 @@ import type {
   ServiceAction,
 } from "../types";
 import { BackLink } from "./back-link";
-import { FloorplanEditor } from "./floorplan-editor";
+
 import { markerIcons } from "./floorplan-icons";
 import { FloorplanItemArt, points } from "./floorplan-items";
 import { RouteLink } from "./route-link";
 import { Tray } from "./tray";
 import { Button } from "./ui/button";
 import { Segmented, SegmentedItem } from "./ui/segmented";
-import { useMapZoom } from "./vacuum";
+import { useMapZoom } from "../use-map-zoom";
+
+const FloorplanEditor = lazy(() =>
+  import("./floorplan-editor").then((module) => ({
+    default: module.FloorplanEditor,
+  })),
+);
 
 type Act = (action: ServiceAction) => Promise<boolean>;
 
@@ -76,18 +89,20 @@ export function Floorplan({
   const [layer, setLayer] = useState<FloorplanLayer>("lights");
   if (draft && onSave)
     return (
-      <FloorplanEditor
-        hass={hass}
-        config={config}
-        controllers={controllers}
-        initial={draft}
-        initialFloorId={floorId}
-        onCancel={() => setDraft(null)}
-        onSave={async (floorplan) => {
-          await onSave(floorplan);
-          setDraft(null);
-        }}
-      />
+      <Suspense fallback={<div role="status">{t.loading}</div>}>
+        <FloorplanEditor
+          hass={hass}
+          config={config}
+          controllers={controllers}
+          initial={draft}
+          initialFloorId={floorId}
+          onCancel={() => setDraft(null)}
+          onSave={async (floorplan) => {
+            await onSave(floorplan);
+            setDraft(null);
+          }}
+        />
+      </Suspense>
     );
   const view = buildFloorplanView(hass, config, controllers);
   const floor =
@@ -395,7 +410,7 @@ function FloorCanvas({
                 role="img"
                 aria-label={floor.name}
                 viewBox={`${frame.x} ${frame.y} ${frame.width} ${frame.height}`}
-                className="absolute inset-0 size-full"
+                className="absolute inset-0 size-full overflow-visible"
               >
                 <defs>
                   <filter
@@ -525,6 +540,44 @@ function FloorCanvas({
                       />
                     ),
                 )}
+                {labels.map(({ room, x, y }) => {
+                  const spot = spots?.get(room.id);
+                  if (!spot) return null;
+                  const endX = frame.x + (spot.x / screen.width) * frame.width;
+                  const endY =
+                    frame.y +
+                    ((spot.y - margin) / screen.height) * frame.height;
+                  const [unitX, unitY] = isoPoint(1, 0);
+                  const floorX = (endX / unitX + endY / unitY) / 2;
+                  const floorY = (endY / unitY - endX / unitX) / 2;
+                  if (
+                    floorX >= room.x &&
+                    floorX <= room.x + room.width &&
+                    floorY >= room.y &&
+                    floorY <= room.y + room.height
+                  )
+                    return null;
+                  const anchorX = frame.x + x * frame.width;
+                  const anchorY = frame.y + y * frame.height;
+                  return (
+                    <g key={room.id} pointerEvents="none" opacity={0.65}>
+                      <line
+                        x1={anchorX}
+                        y1={anchorY}
+                        x2={endX}
+                        y2={endY}
+                        stroke="currentColor"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <circle
+                        cx={anchorX}
+                        cy={anchorY}
+                        r={(2 * frame.width) / screen.width}
+                        fill="currentColor"
+                      />
+                    </g>
+                  );
+                })}
               </svg>
               {labels.map(({ room, chip, size, x, y }) => {
                 const spot = spots?.get(room.id);

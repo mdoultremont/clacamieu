@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { HassLike } from "./types";
@@ -96,7 +96,7 @@ describe("Plus climate pages", () => {
       panel.route = { prefix: "/clacamieu", path: "/plus/confort" };
     });
     expect(panel.shadowRoot!.textContent).toContain(
-      "Indoor average · 20°C · 80 %",
+      "Indoor average · 20.0°C · 80 %",
     );
     expect(
       panel.shadowRoot!.querySelector('a[href="/clacamieu/pieces/room"]')
@@ -250,4 +250,9 @@ describe("Plus climate pages", () => {
     expect(subscribeMessage).toHaveBeenCalledTimes(1);
     expect(unsupported.shadowRoot!.textContent).not.toContain("5-day forecast");
   });
+});
+
+beforeAll(async () => {
+  await import("./components/comfort");
+  await import("./components/garden");
 });

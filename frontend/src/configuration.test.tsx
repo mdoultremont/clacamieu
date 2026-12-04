@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { DashboardConfig, HassLike } from "./types";
@@ -387,4 +387,8 @@ describe("configuration flow", () => {
       ],
     ]);
   });
+});
+
+beforeAll(async () => {
+  await import("./components/configuration");
 });

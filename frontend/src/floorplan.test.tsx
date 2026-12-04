@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { Floorplan } from "./components/floorplan";
 import { navigate } from "./navigation";
 import "./panel";
@@ -1930,4 +1930,8 @@ describe("the Plan page in Maison", () => {
     expect(shadow.querySelector("h1")?.textContent).toBe("Floor plan");
     expect(shadow.textContent).not.toContain("Pantry");
   });
+});
+
+beforeAll(async () => {
+  await import("./components/floorplan-editor");
 });

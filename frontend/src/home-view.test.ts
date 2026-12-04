@@ -585,10 +585,13 @@ describe("dashboard configuration", () => {
       }).home_cards.map((card) => card.type),
     ).toEqual(["alarm", "vacuum", "rooms"]);
     add(hass, entity("switch.plug", "on"), "", "plug");
-    const resolved = resolveDashboardConfig(hass, {
-      home_cards: null,
-      rooms: null,
-    });
+    const resolved = resolveDashboardConfig(
+      { ...hass },
+      {
+        home_cards: null,
+        rooms: null,
+      },
+    );
     expect(resolved.home_cards).toEqual([
       { id: "auto-alarm", type: "alarm", entity_id: "alarm_control_panel.a" },
       { id: "auto-vacuum", type: "vacuum", entity_id: "vacuum.a" },

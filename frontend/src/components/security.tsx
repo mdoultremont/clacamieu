@@ -12,6 +12,7 @@ import {
 import {
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentType,
   type MouseEvent,
@@ -194,22 +195,29 @@ function CameraStill({
   hass: HassLike;
   onOpen: () => void;
 }) {
+  const button = useRef<HTMLButtonElement>(null);
   const [refresh, setRefresh] = useState(() => Date.now());
   const [loaded, setLoaded] = useState(false);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   useEffect(() => {
+    let visible = false;
     let timer: number | undefined;
     const schedule = (refreshNow: boolean) => {
       window.clearInterval(timer);
-      if (document.visibilityState === "hidden") return;
+      if (!visible || document.visibilityState === "hidden") return;
       if (refreshNow) setRefresh(Date.now());
       timer = window.setInterval(() => setRefresh(Date.now()), 10_000);
     };
     const updateVisibility = () => schedule(true);
-    schedule(false);
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      schedule(true);
+    });
+    observer.observe(button.current!);
     document.addEventListener("visibilitychange", updateVisibility);
     return () => {
       window.clearInterval(timer);
+      observer.disconnect();
       document.removeEventListener("visibilitychange", updateVisibility);
     };
   }, []);
@@ -226,6 +234,7 @@ function CameraStill({
     >
       <button
         type="button"
+        ref={button}
         aria-label={camera.name}
         onClick={onOpen}
         className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${unavailable ? "min-h-12 gap-3 px-4 py-2 text-left" : "aspect-video justify-center text-muted-foreground"}`}

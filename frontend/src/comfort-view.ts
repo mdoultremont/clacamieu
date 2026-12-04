@@ -1,6 +1,7 @@
+import { hassIndex } from "./hass-index";
 import { numeric, resolveDashboardConfig } from "./home-view";
-import { locale, messages } from "./i18n";
-import { entityArea, isOutdoorArea, resolveRoomSensors } from "./room-sensors";
+import { messages, numberFormat } from "./i18n";
+import { isOutdoorArea, resolveRoomSensors } from "./room-sensors";
 import type { DashboardConfig, HassLike } from "./types";
 
 export type ComfortFilter = "all" | "co2" | "humidity" | "dewPoint";
@@ -29,7 +30,7 @@ export function formatClimate(
 ): string | null {
   if (value === null) return null;
   const temperature = unit === "°C" || unit === "°F";
-  return `${new Intl.NumberFormat(locale(language), { maximumFractionDigits: temperature ? 1 : 0 }).format(value)}${temperature ? "" : " "}${unit}`;
+  return `${numberFormat(language, temperature ? 1 : 0).format(value)}${temperature ? "" : " "}${unit}`;
 }
 
 export function buildComfortView(
@@ -37,7 +38,7 @@ export function buildComfortView(
   config: DashboardConfig,
 ): ComfortView {
   const t = messages(hass.language);
-  const states = Object.values(hass.states);
+  const index = hassIndex(hass);
   const rooms = resolveDashboardConfig(hass, config).rooms.flatMap(
     (room): ComfortRoom[] => {
       const area = hass.areas[room.area_id];
@@ -47,10 +48,9 @@ export function buildComfortView(
         numeric(entity?.state),
       );
       if (resolved.every(({ entity }) => !entity)) return [];
-      const sensors = states.filter(
+      const sensors = (index.area.get(room.area_id) ?? []).filter(
         (entity) =>
           entity.entity_id.startsWith("sensor.") &&
-          entityArea(hass, entity.entity_id) === room.area_id &&
           !hass.entities[entity.entity_id]?.hidden &&
           !hass.entities[entity.entity_id]?.entity_category,
       );
@@ -117,15 +117,16 @@ export function roomPerception(
   humidity: number | null,
 ): string | null {
   const t = messages(hass.language);
-  const perception = Object.values(hass.states).find(
-    (entity) =>
-      entity.entity_id.startsWith("sensor.") &&
-      /_(?:thermal_|dew_?point_)?perception$/.test(entity.entity_id) &&
-      entityArea(hass, entity.entity_id) === areaId &&
-      !hass.entities[entity.entity_id]?.hidden &&
-      !hass.entities[entity.entity_id]?.entity_category &&
-      !["unknown", "unavailable"].includes(entity.state),
-  );
+  const perception = hassIndex(hass)
+    .area.get(areaId)
+    ?.find(
+      (entity) =>
+        entity.entity_id.startsWith("sensor.") &&
+        /_(?:thermal_|dew_?point_)?perception$/.test(entity.entity_id) &&
+        !hass.entities[entity.entity_id]?.hidden &&
+        !hass.entities[entity.entity_id]?.entity_category &&
+        !["unknown", "unavailable"].includes(entity.state),
+    );
   const humidityLabel =
     humidity === null
       ? null

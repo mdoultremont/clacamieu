@@ -44,7 +44,12 @@ export default defineConfig(({ command, mode }) => {
           format: "es",
           entryFileNames: "main.js",
           assetFileNames: "assets/[name]-[hash][extname]",
-          inlineDynamicImports: true,
+          // Lazy routes must share hashed modules with the versioned panel entry.
+          onlyExplicitManualChunks: true,
+          manualChunks(id) {
+            if (id.endsWith("/src/app.tsx")) return "maison";
+          },
+          chunkFileNames: "assets/[name]-[hash].js",
         },
       },
     },

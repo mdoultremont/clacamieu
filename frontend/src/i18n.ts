@@ -276,7 +276,7 @@ export const en = {
   cleaningCount: "Cleanings",
   cleaningTimeTotal: "Time cleaning",
   vacuumServicesError:
-    "Unable to load room controls. Reopen this page to retry.",
+    "Unable to load room controls. Reload Maison to retry.",
   vacuumOrderError:
     "The new cleaning order didn't apply, so nothing started.",
   unavailableEntities: "Unavailable",
@@ -284,7 +284,7 @@ export const en = {
   lowBatteries: "Low batteries",
   pendingUpdates: "Updates",
   repairs: "Repairs",
-  repairsError: "Unable to load repairs. Reopen this page to retry.",
+  repairsError: "Unable to load repairs. Reload Maison to retry.",
   noUnavailable: "All visible entities are available.",
   noLowBatteries: "No batteries below 40 %.",
   noUpdates: "Everything is up to date.",
@@ -437,6 +437,7 @@ export const en = {
   dragDropped: "Row dropped.",
   dragCancelled: "Reorder cancelled.",
 
+  unavailableSensors: (count: number) => `${count} unavailable`,
   unavailable: "Unavailable",
   home: "Home",
   back: "Back",
@@ -912,7 +913,7 @@ export const fr: Messages = {
   cleaningCount: "Nettoyages",
   cleaningTimeTotal: "Durée de nettoyage",
   vacuumServicesError:
-    "Impossible de charger les commandes par pièce. Rouvrez cette page pour réessayer.",
+    "Impossible de charger les commandes par pièce. Rechargez Maison pour réessayer.",
   vacuumOrderError:
     "Le nouvel ordre de nettoyage ne s'est pas appliqué, donc rien n'a été lancé.",
   unavailableEntities: "Indisponibles",
@@ -921,7 +922,7 @@ export const fr: Messages = {
   pendingUpdates: "Mises à jour",
   repairs: "Réparations",
   repairsError:
-    "Impossible de charger les réparations. Rouvrez cette page pour réessayer.",
+    "Impossible de charger les réparations. Rechargez Maison pour réessayer.",
   noUnavailable: "Toutes les entités visibles sont disponibles.",
   noLowBatteries: "Aucune pile sous 40 %.",
   noUpdates: "Tout est à jour.",
@@ -1074,6 +1075,7 @@ export const fr: Messages = {
   dragDropped: "Ligne déposée.",
   dragCancelled: "Réorganisation annulée.",
 
+  unavailableSensors: (count: number) => `${count} indisponibles`,
   unavailable: "Indisponible",
   home: "Home",
   back: "Retour",
@@ -1273,4 +1275,23 @@ export function translatedState(
   state: string,
 ): string {
   return table[state] ?? table.unknown;
+}
+
+const numberFormats = new Map<string, Intl.NumberFormat>();
+export function numberFormat(
+  language: string,
+  minimum: number,
+  maximum = minimum,
+) {
+  const key = `${language}/${minimum}/${maximum}`;
+  let format = numberFormats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(locale(language), {
+      minimumFractionDigits: minimum,
+      maximumFractionDigits: maximum,
+      useGrouping: true,
+    });
+    numberFormats.set(key, format);
+  }
+  return format;
 }
