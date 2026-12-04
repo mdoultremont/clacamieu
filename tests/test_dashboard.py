@@ -1,6 +1,6 @@
 """Tests for the Maison dashboard panel and its settings."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -25,6 +25,7 @@ from custom_components.clacamieu.const import (
     DOMAIN,
 )
 from custom_components.clacamieu.dashboard.runtime import (
+    MAX_CYCLE_DISMISSALS,
     DashboardRuntime,
     DashboardStore,
 )
@@ -1029,6 +1030,104 @@ async def test_cycle_dismissal_rejects_unknown_entities_and_bad_times(
     assert result["error"]["code"] == code
     read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
     assert read_back["result"] == {"dismissed": {}}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycle_dismissal_rejects_a_cycle_that_ends_in_the_future(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A phone's clock may run a few minutes ahead, and no further."""
+    hass.states.async_set("switch.washer", "on")
+    await _setup_dashboard(hass)
+    now = datetime(2026, 11, 8, 12, tzinfo=UTC)
+
+    async def dismiss(ended: datetime) -> dict[str, Any]:
+        with patch(
+            "custom_components.clacamieu.dashboard.websocket.dt_util.utcnow",
+            return_value=now,
+        ):
+            return await _ws(
+                hass,
+                hass_ws_client,
+                {
+                    "type": "clacamieu/dashboard/cycle/dismiss",
+                    "entity_id": "switch.washer",
+                    "ended_at": ended.isoformat(),
+                },
+            )
+
+    late = await dismiss(now + timedelta(minutes=6))
+    assert late["error"]["code"] == "invalid_format"
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
+    assert read_back["result"] == {"dismissed": {}}
+
+    skewed = now + timedelta(minutes=4)
+    accepted = await dismiss(skewed)
+    assert accepted["result"] == {"dismissed": {"switch.washer": skewed.isoformat()}}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycle_dismissal_keeps_to_the_configured_cycle_appliances(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Once rooms name cycle appliances, only those can be dismissed."""
+    hass.states.async_set("switch.washer", "on")
+    hass.states.async_set("switch.lamp", "on")
+    area = area_registry.async_create("Laundry")
+    await _setup_dashboard(hass)
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": [
+                {
+                    "area_id": area.id,
+                    "entities": [
+                        {"entity_id": "switch.washer", "display": "cycle"},
+                        {"entity_id": "switch.lamp", "display": "control"},
+                    ],
+                }
+            ],
+        },
+    )
+    assert saved["success"]
+
+    async def dismiss(entity_id: str) -> dict[str, Any]:
+        return await _ws(
+            hass,
+            hass_ws_client,
+            {
+                "type": "clacamieu/dashboard/cycle/dismiss",
+                "entity_id": entity_id,
+                "ended_at": "2026-11-08T10:15:00Z",
+            },
+        )
+
+    assert (await dismiss("switch.lamp"))["error"]["code"] == "invalid_format"
+    assert (await dismiss("switch.washer"))["result"] == {
+        "dismissed": {"switch.washer": "2026-11-08T10:15:00+00:00"}
+    }
+
+
+async def test_cycle_dismissals_drop_the_oldest_past_the_cap(
+    hass: HomeAssistant,
+) -> None:
+    """The stored dismissals stay bounded, and the newest one is kept."""
+    runtime = DashboardRuntime(hass)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    runtime.cycle_dismissals = {
+        f"switch.plug_{index}": (start + timedelta(minutes=index)).isoformat()
+        for index in range(MAX_CYCLE_DISMISSALS)
+    }
+    await runtime.async_dismiss_cycle("switch.washer", start + timedelta(days=1))
+    assert len(runtime.cycle_dismissals) == MAX_CYCLE_DISMISSALS
+    assert "switch.plug_0" not in runtime.cycle_dismissals
+    assert "switch.plug_1" in runtime.cycle_dismissals
+    assert "switch.washer" in runtime.cycle_dismissals
 
 
 async def test_failed_dashboard_save_can_retry(hass: HomeAssistant) -> None:

@@ -269,7 +269,7 @@ describe("panel lifecycle and screens", () => {
     expect(back().textContent).toBe("Rooms");
     expect(back().getAttribute("href")).toBe("/clacamieu/pieces");
   });
-  it("reads HA routes, falls back from deleted areas, and prevents non-admin configuration", async () => {
+  it("reads HA routes, says when a room is gone, and prevents non-admin configuration", async () => {
     const hass = fixture();
     const panel = await mount(hass);
     await act(async () => {
@@ -280,7 +280,18 @@ describe("panel lifecycle and screens", () => {
     await act(async () => {
       panel.route = { prefix: "/clacamieu", path: "/pieces/deleted" };
     });
-    expect(panel.shadowRoot?.querySelector("h1")?.textContent).toBe("Rooms");
+    expect(panel.shadowRoot?.querySelector("h1")?.textContent).toBe(
+      "Room not found",
+    );
+    const rooms = panel.shadowRoot!.querySelector<HTMLAnchorElement>(
+      ".page-content a",
+    )!;
+    expect(rooms.textContent).toBe("See all rooms");
+    expect(rooms.getAttribute("href")).toBe("/clacamieu/pieces");
+    expect(
+      panel.shadowRoot?.querySelector('.bottom-nav [aria-current="page"]')
+        ?.textContent,
+    ).toBe("Rooms");
     await act(async () => {
       panel.hass = { ...hass, user: { ...hass.user, is_admin: false } };
       panel.route = { prefix: "/clacamieu", path: "/configuration" };

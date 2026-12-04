@@ -34,8 +34,11 @@ The store also keeps `cycle_dismissals`, the end time of each cycle appliance's
 dismissed cycle by entity ID. Any signed-in user reads it with
 `clacamieu/dashboard/cycles` and adds to it with `clacamieu/dashboard/cycle/dismiss`,
 because hiding a finished cycle is a household action rather than a setting.
-A dismissal applies only to an existing entity and only moves later. Settings
-updates leave it untouched. Adding the key needed no store version change: older
+A dismissal applies only to an existing entity and only moves later. Once a
+room sets an element to the cycle display, only those elements can be dismissed.
+A cycle end more than five minutes ahead of the server clock is rejected, and
+the store keeps the 500 most recent dismissals. Settings updates leave it
+untouched. Adding the key needed no store version change: older
 data reads as no dismissals.
 Voluptuous validates card types, required fields, entity ID syntax, alarm and
 vacuum domains, unique card IDs and area IDs, room entity displays, and existing

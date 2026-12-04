@@ -55,7 +55,11 @@ async function mount(admin = true, readFails = false) {
       if (message.type === "clacamieu/dashboard/config/update") {
         if (reject === "conflict") throw { code: "conflict" };
         if (reject) throw new Error("failed");
-        config = { home_cards: message.home_cards, rooms: message.rooms };
+        config = {
+          home_cards: message.home_cards,
+          rooms: message.rooms,
+          revision: message.expected_revision + 1,
+        };
         return structuredClone(config);
       }
       return { value: {} };
@@ -104,6 +108,10 @@ async function mount(admin = true, readFails = false) {
     button,
     failSave: (value: boolean | "conflict") => {
       reject = value;
+    },
+    /** Another device saves settings behind this panel's back. */
+    saveElsewhere: (next: DashboardConfig) => {
+      config = structuredClone(next);
     },
   };
 }
@@ -203,10 +211,64 @@ describe("configuration flow", () => {
     await click("Configure Maison");
     failSave("conflict");
     await click("Done");
-    expect(shadow.querySelector(".action-toast")?.textContent).toContain("Reload the page");
+    expect(shadow.querySelector(".action-toast")?.textContent).toContain(
+      "changed on another device",
+    );
     expect(location.pathname).toBe("/clacamieu/configuration");
-    await act(async () => shadow.querySelector<HTMLButtonElement>('.action-toast button')!.click());
+    await act(async () =>
+      shadow
+        .querySelector<HTMLButtonElement>('.action-toast [aria-label="Close"]')!
+        .click(),
+    );
     expect(shadow.querySelector(".action-toast")).toBeNull();
+  });
+  it("reloads the latest settings into Configuration after a conflict", async () => {
+    const { click, clickAndGoBack, shadow, failSave, saveElsewhere, hass } =
+      await mount();
+    await click("More");
+    await click("Configure Maison");
+    saveElsewhere({
+      revision: 4,
+      home_cards: [{ id: "r", type: "rooms" }],
+      rooms: [{ area_id: "example" }],
+    });
+    failSave("conflict");
+    await click("Done");
+    // The draft still shows the cards it was opened with.
+    const plugPower = () =>
+      shadow.querySelector('[aria-label="Show Plug power"]');
+    expect(plugPower()).not.toBeNull();
+    failSave(false);
+    await click("Reload latest");
+    expect(shadow.querySelector(".action-toast")).toBeNull();
+    expect(location.pathname).toBe("/clacamieu/configuration");
+    expect(plugPower()).toBeNull();
+    await clickAndGoBack("Done");
+    const updates = vi
+      .mocked(hass.callWS)
+      .mock.calls.map(([message]) => message)
+      .filter((message) => message.type.endsWith("/update"));
+    expect(updates.at(-1)).toMatchObject({ expected_revision: 4 });
+  });
+  it("reads the settings again when the page comes back, except in Configuration", async () => {
+    const { click, hass } = await mount();
+    const reads = () =>
+      vi
+        .mocked(hass.callWS)
+        .mock.calls.filter(
+          ([message]) => message.type === "clacamieu/dashboard/config",
+        ).length;
+    const comeBack = () =>
+      act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    expect(reads()).toBe(1);
+    await comeBack();
+    expect(reads()).toBe(2);
+    await click("More");
+    await click("Configure Maison");
+    await comeBack();
+    expect(reads()).toBe(2);
   });
   it("discards draft changes, then saves the complete configuration exactly once", async () => {
     const { shadow, click, clickAndGoBack, hass } = await mount();

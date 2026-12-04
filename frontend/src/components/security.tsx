@@ -7,6 +7,7 @@ import {
   Shield,
   Siren,
   SlidersHorizontal,
+  TriangleAlert,
 } from "lucide-react";
 import {
   useEffect,
@@ -57,6 +58,11 @@ export function Security({
 }) {
   const t = messages(hass.language);
   const [customizing, setCustomizing] = useState(false);
+  const groups = sensorGroups(t);
+  // What is open, leaking or detecting right now, lifted out of its group.
+  const attention = groups.flatMap(({ key }) =>
+    view[key].sensors.filter((sensor) => sensor.active),
+  );
   return (
     <>
       <header className="flex items-center justify-between gap-2">
@@ -77,6 +83,24 @@ export function Security({
       {view.alarm && (
         <Alarm key={view.alarm.id} alarm={view.alarm} hass={hass} />
       )}
+      {attention.length > 0 && (
+        <section
+          aria-label={t.securityAttention}
+          data-attention
+          className="space-y-2"
+        >
+          <h2 className="flex items-center gap-1.5 px-1 text-xs font-medium text-air-poor">
+            <TriangleAlert className="size-3.5" />
+            {t.securityAttention}
+          </h2>
+          <SensorRows
+            sensors={attention}
+            hass={hass}
+            now={now}
+            onMoreInfo={onMoreInfo}
+          />
+        </section>
+      )}
       {view.cameras.length > 0 && (
         <section aria-label={t.cameras} className="space-y-2">
           <h2 className="flex items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
@@ -95,12 +119,15 @@ export function Security({
           </div>
         </section>
       )}
-      {sensorGroups(t).map(({ key, title, icon }) =>
+      {groups.map(({ key, title, icon }) =>
         key !== "detectors" || view.detectors.sensors.length > 0 ? (
           <SensorGroup
             key={key}
             title={title}
-            group={view[key]}
+            group={{
+              ...view[key],
+              sensors: view[key].sensors.filter((sensor) => !sensor.active),
+            }}
             icon={icon}
             hass={hass}
             now={now}

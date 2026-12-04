@@ -6,6 +6,7 @@ export const en = {
   cameraLoading: "Loading image…",
   openings: "Openings",
   leaks: "Water leaks",
+  securityAttention: "Needs attention",
   detectors: "Detectors",
   securityModes: {
     disarmed: "Disarmed",
@@ -484,7 +485,13 @@ export const en = {
   energyLoading: "Loading energy statistics…",
   energyError: "Unable to load energy statistics.",
   configLoadError: "Maison settings could not be loaded.",
-  configConflict: "Maison settings changed in another tab. Reload the page before saving.",
+  configConflict:
+    "Maison settings changed on another device. Reload the latest settings before saving. The changes made here will be lost.",
+  configReloadLatest: "Reload latest",
+  roomNotFound: "Room not found",
+  roomNotFoundDescription:
+    "This room no longer exists in Home Assistant, or its link is wrong.",
+  roomNotFoundBack: "See all rooms",
   retry: "Try again",
   crashTitle: "Maison ran into a problem",
   crashDescription:
@@ -629,6 +636,7 @@ export const fr: Messages = {
   cameraLoading: "Chargement…",
   openings: "Ouvertures",
   leaks: "Fuites d'eau",
+  securityAttention: "À vérifier",
   detectors: "Détecteurs",
   securityModes: {
     disarmed: "Désarmée",
@@ -1110,7 +1118,13 @@ export const fr: Messages = {
   energyLoading: "Chargement des statistiques d’énergie…",
   energyError: "Impossible de charger les statistiques d’énergie.",
   configLoadError: "Impossible de charger les réglages de Maison.",
-  configConflict: "Les réglages de Maison ont changé dans un autre onglet. Rechargez la page avant d’enregistrer.",
+  configConflict:
+    "Les réglages de Maison ont changé sur un autre appareil. Rechargez les derniers réglages avant d’enregistrer. Les modifications faites ici seront perdues.",
+  configReloadLatest: "Recharger",
+  roomNotFound: "Pièce introuvable",
+  roomNotFoundDescription:
+    "Cette pièce n’existe plus dans Home Assistant, ou son lien est incorrect.",
+  roomNotFoundBack: "Voir toutes les pièces",
   retry: "Réessayer",
   crashTitle: "Maison a rencontré un problème",
   crashDescription:

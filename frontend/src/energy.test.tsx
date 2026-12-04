@@ -241,11 +241,43 @@ describe("energy screen and loading", () => {
     );
     expect(button.getAttribute("aria-checked")).toBe("true");
   });
+  it("offers a retry when the energy preferences fail to load", async () => {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    let fails = true;
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (fails && message.type === "energy/get_prefs")
+        throw new Error("Connection lost");
+      return original(message);
+    });
+    await mount();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Unable to load energy statistics.",
+    );
+    expect(container.querySelector('a[href="/config/energy"]')).toBeNull();
+    fails = false;
+    const retry = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try again",
+    )!;
+    await act(async () => retry.click());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("2 kWh");
+  });
+  it("names the unit and marks a lower consumption on the totals", async () => {
+    await mount();
+    expect(container.querySelector("[data-chart-unit]")?.textContent).toBe(
+      "kWh",
+    );
+    const change = [...container.querySelectorAll("h2")]
+      .find((heading) => heading.textContent === "Change")!
+      .parentElement!.querySelector("p")!;
+    expect(change.className).not.toContain("text-muted-foreground");
+  });
   it.each(["empty", "failure"])(
     "links to HA Energy settings for %s preferences",
     async (mode) => {
       vi.mocked(hass.callWS).mockImplementation(async () => {
-        if (mode === "failure") throw new Error("No prefs");
+        // Home Assistant answers this until energy is set up.
+        if (mode === "failure") throw { code: "not_found", message: "No prefs" };
         return {} as never;
       });
       await mount();

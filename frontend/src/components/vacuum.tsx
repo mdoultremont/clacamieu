@@ -303,7 +303,7 @@ export function Vacuum({
                       <p className="truncate font-medium">
                         {view.station.ready ? t.stationReady : t.stationCheck}
                       </p>
-                      <p className="truncate text-sm text-muted-foreground">
+                      <p className="line-clamp-2 text-sm text-pretty text-muted-foreground">
                         {view.station.parts}
                       </p>
                     </div>
@@ -327,7 +327,7 @@ export function Vacuum({
                     {view.statistics.map((stat) => (
                       <div
                         key={stat.id}
-                        className="min-w-0 px-3 first:pl-0 last:pr-0"
+                        className="flex min-w-0 flex-col justify-between gap-1 px-3 first:pl-0 last:pr-0"
                       >
                         <dt className="text-xs text-pretty text-muted-foreground">
                           {stat.name}
@@ -512,7 +512,7 @@ function StatusTray({
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{view.state}</p>
             {view.details && (
-              <p className="truncate text-sm text-muted-foreground tabular-nums">
+              <p className="line-clamp-2 text-sm text-pretty text-muted-foreground tabular-nums">
                 {view.details}
               </p>
             )}
@@ -557,7 +557,12 @@ function RoomViewSwitch({
       onValueChange={(value) => onTab(value as "list" | "map")}
     >
       {(["list", "map"] as const).map((value) => (
-        <SegmentedItem key={value} value={value} className="h-7 px-3 text-xs">
+        <SegmentedItem
+          key={value}
+          value={value}
+          // The pill stays small; its tap area reaches 44 px.
+          className="relative h-7 px-3 text-xs after:absolute after:inset-x-0 after:-inset-y-2"
+        >
           {value === "list" ? t.roomList : t.vacuumMap}
         </SegmentedItem>
       ))}

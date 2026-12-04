@@ -94,6 +94,49 @@ async function enterCode(code: string) {
 }
 
 describe("security controls", () => {
+  it("lifts what is open above the cameras and shows its whole name", async () => {
+    const hass = fixture();
+    const sensor = (id: string, name: string, state: string) => {
+      hass.states[id] = {
+        entity_id: id,
+        state,
+        attributes: { friendly_name: name, device_class: "window" },
+        last_changed: "2026-10-21T15:00:00Z",
+        last_updated: "2026-10-21T15:00:00Z",
+        context: { id: "test", parent_id: null, user_id: null },
+      };
+    };
+    sensor("binary_sensor.bedroom_right", "Bedroom right-hand window", "on");
+    sensor("binary_sensor.office", "Office window", "off");
+    await mount(hass);
+    const sections = [...container.querySelectorAll("section")];
+    const attention = container.querySelector("[data-attention]")!;
+    const cameras = container.querySelector('section[aria-label="Cameras"]')!;
+    expect(sections.indexOf(attention as HTMLElement)).toBeLessThan(
+      sections.indexOf(cameras as HTMLElement),
+    );
+    expect(attention.querySelector("h2")?.textContent).toBe("Needs attention");
+    expect(attention.textContent).toContain("Bedroom right-hand window");
+    expect(attention.textContent).not.toContain("Office window");
+    const name = [...attention.querySelectorAll("span")].find(
+      (span) => span.textContent === "Bedroom right-hand window",
+    )!;
+    expect(name.className).toContain("line-clamp-2");
+    expect(name.className).not.toContain("truncate");
+    // The open window shows once, and the closed one stays under Openings.
+    expect(
+      container.textContent!.split("Bedroom right-hand window"),
+    ).toHaveLength(2);
+    const openings = sections.find(
+      (section) => section.querySelector("h2")?.textContent === "Openings",
+    )!;
+    expect(openings.textContent).toContain("Office window");
+    expect(openings.textContent).toContain("1 open");
+  });
+  it("shows no attention section while everything is closed", async () => {
+    await mount(fixture());
+    expect(container.querySelector("[data-attention]")).toBeNull();
+  });
   it("lists recent activity, shows more on demand and opens more-info", async () => {
     const hass = fixture();
     hass.states["binary_sensor.door"] = {

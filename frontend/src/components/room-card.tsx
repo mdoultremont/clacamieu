@@ -113,7 +113,8 @@ export function RoomLightButton({
       disabled={isBusy(lighting.entityId) || !lighting.available}
       onClick={() => onAction(lighting.toggle)}
       className={cn(
-        "relative z-20 grid size-9 shrink-0 place-items-center rounded-lg outline-none transition-[background-color,color,box-shadow,scale] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",
+        // The icon stays 36 px; its tap area reaches 44 px.
+        "relative z-20 grid size-9 shrink-0 place-items-center rounded-lg outline-none after:absolute after:-inset-1 transition-[background-color,color,box-shadow,scale] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",
         lighting.on
           ? "bg-glow text-glow-foreground shadow-[0_6px_18px_-8px_var(--glow)]"
           : "bg-muted text-muted-foreground",
@@ -157,6 +158,8 @@ export function RoomMarks({
           icon={BatteryLow}
           label={t.lowBattery(room.battery.value)}
           text={detail === "full" ? room.battery.value : null}
+          // Without its level beside it, the icon alone has to stand out.
+          className={detail === "full" ? undefined : "text-destructive"}
         />
       )}
     </div>
@@ -167,16 +170,18 @@ function Mark({
   icon: Icon,
   label,
   text,
+  className,
 }: {
   icon: LucideIcon;
   label: string;
   text: string | null;
+  className?: string;
 }) {
   return (
     <span
       role="img"
       aria-label={label}
-      className="flex items-center gap-1"
+      className={cn("flex items-center gap-1", className)}
     >
       <Icon className="size-3.5" aria-hidden />
       {text !== null && <span aria-hidden>{text}</span>}

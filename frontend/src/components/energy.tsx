@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { Tray } from "./tray";
-import { Plug } from "lucide-react";
+import { Plug, TrendingDown, TrendingUp } from "lucide-react";
 import { cycleAppliances } from "../cycle-view";
 import { buildEnergyLiveView, visiblePlugReadings } from "../energy-live-view";
 import {
@@ -126,7 +126,7 @@ export function Energy({
             <Tray>
               <div className="tray-card space-y-3 p-4">
                 <p role="alert">{t.energyError}</p>
-                <Button variant="outline" onClick={reload}>
+                <Button variant="outline" className="min-h-11" onClick={reload}>
                   {t.retry}
                 </Button>
               </div>
@@ -189,25 +189,41 @@ function EnergyTotals({
     {
       label: t.energyComparison,
       value: change,
+      trend: !view.change ? null : view.change < 0 ? "down" : "up",
       detail: period === "week" ? t.energyPreviousWeek : t.energyPrevious,
     },
   ];
   return (
     <section className="grid grid-cols-2 gap-3">
-      {cards.map((card, index) => (
+      {cards.map((card) => (
         <Tray key={card.label}>
-          <div
-            className={`tray-card flex min-w-0 flex-1 flex-col gap-2 p-4 ${index === 1 ? "text-muted-foreground" : ""}`}
-          >
-            <h2 className="text-muted-foreground">{card.label}</h2>
+          <div className="tray-card flex min-w-0 flex-1 flex-col gap-1 px-4 py-3">
+            <h2 className="text-sm text-muted-foreground">{card.label}</h2>
             <p
               aria-label={card.value === "—" ? t.energyNoData : undefined}
-              className="break-words text-2xl font-semibold tabular-nums"
+              className={`flex items-center gap-1.5 break-words text-2xl font-semibold tabular-nums ${card.value === "—" ? "text-muted-foreground" : ""}`}
             >
+              {/* Using less than before is the good direction. */}
+              {card.trend === "down" && (
+                <TrendingDown
+                  aria-hidden
+                  data-trend="down"
+                  className="size-5 shrink-0 text-air-good"
+                />
+              )}
+              {card.trend === "up" && (
+                <TrendingUp
+                  aria-hidden
+                  data-trend="up"
+                  className="size-5 shrink-0 text-air-fair"
+                />
+              )}
               {card.value}
             </p>
             {card.detail && (
-              <p className="text-xs text-muted-foreground">{card.detail}</p>
+              <p className="text-xs text-pretty text-muted-foreground">
+                {card.detail}
+              </p>
             )}
           </div>
         </Tray>
@@ -334,9 +350,14 @@ export function ConsumptionChart({
   return (
     <Tray>
       <section aria-labelledby={id} className="tray-card space-y-3 p-4">
-        <h2 id={id} className="font-medium">
-          {t.energyConsumption}
-        </h2>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id={id} className="font-medium">
+            {t.energyConsumption}
+          </h2>
+          <span data-chart-unit className="text-xs text-muted-foreground">
+            kWh
+          </span>
+        </div>
         <svg
           ref={chart}
           viewBox={`0 0 ${width} 192`}
@@ -381,15 +402,6 @@ export function ConsumptionChart({
               {t.energyNoData}
             </text>
           )}
-          <text
-            x="0"
-            y="185"
-            fill="currentColor"
-            fontSize="10"
-            className="text-muted-foreground"
-          >
-            kWh
-          </text>
           {buckets.map((bucket, index) => {
             const height =
               bucket.kwh === null ? 0 : (bucket.kwh / ceiling) * plotHeight;

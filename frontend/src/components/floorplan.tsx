@@ -248,13 +248,24 @@ function FloorCanvas({
   const zoom = useMapZoom(ref, true, `${floor.id}:${resets}`);
   const plan = useRef<HTMLDivElement>(null);
   const [planWidth, setPlanWidth] = useState(0);
+  // The backdrop above and below the plan, which the labels may spread into.
+  const [planMargin, setPlanMargin] = useState(0);
   useLayoutEffect(() => {
     const element = plan.current;
     if (!element) return;
-    const measure = () => setPlanWidth(element.clientWidth);
+    const measure = () => {
+      setPlanWidth(element.clientWidth);
+      // Read from the zoomed boxes, then brought back to the plan's own scale.
+      const parent = element.parentElement!;
+      const box = parent.getBoundingClientRect();
+      const scale = box.height / parent.offsetHeight;
+      const top = (element.getBoundingClientRect().top - box.top) / scale;
+      setPlanMargin(Number.isFinite(top) ? Math.max(0, top) : 0);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
   }, []);
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
@@ -289,9 +300,17 @@ function FloorCanvas({
   async function toggle(room: FloorplanRoomView) {
     for (const action of room.toggle) if (!(await onAction(action))) return;
   }
+  // A first tap only selects, so a thumb landing on the plan switches nothing.
   function pick(room: FloorplanRoomView) {
-    setSelectedId(room.id);
-    if (layer === "lights" && !room.toggle.some(action => isBusy(action.entityId))) void toggle(room);
+    if (room !== selected) {
+      setSelectedId(room.id);
+      return;
+    }
+    if (
+      layer === "lights" &&
+      !room.toggle.some((action) => isBusy(action.entityId))
+    )
+      void toggle(room);
   }
   const openings = floor.openings.map(
     (opening): PlacedOpening => ({
@@ -306,9 +325,19 @@ function FloorCanvas({
       room.x + room.width * 0.52,
       room.y + Math.max(room.height / 2, room.height - 0.55),
     );
+    // On a phone only the selected room spells its state out on a second line.
+    const chip = compact && room !== selected;
     return {
       room,
-      size: roomLabelSize(room.name, roomSummary(room, layer, language), compact, room === selected),
+      chip,
+      size: chip
+        ? roomLabelSize(roomChipText(room, layer), null, true)
+        : roomLabelSize(
+            room.name,
+            roomSummary(room, layer, language),
+            compact,
+            room === selected,
+          ),
       // Shares of the frame, so they hold at any size.
       x: (px - frame.x) / frame.width,
       y: (py - frame.y) / frame.height,
@@ -320,16 +349,20 @@ function FloorCanvas({
     width: planWidth * zoom.scale,
     height: ((planWidth * frame.height) / frame.width) * zoom.scale,
   };
+  const margin = planMargin * zoom.scale;
   const spots =
     planWidth > 0
       ? placeLabels(
           labels.map(({ room, size, x, y }) => ({
             id: room.id,
             x: x * screen.width,
-            y: y * screen.height,
+            y: y * screen.height + margin,
             ...size,
           })),
-          screen, 4, selected?.id,
+          { width: screen.width, height: screen.height + margin * 2 },
+          // Wide enough that the chips' enlarged tap areas never meet.
+          compact ? 8 : 4,
+          selected?.id,
         )
       : null;
   // Back rooms are painted first, so a nearer wall covers what stands behind it.
@@ -345,7 +378,7 @@ function FloorCanvas({
           style={{ touchAction: zoom.scale > 1 ? "none" : "pan-y" }}
         >
           <div
-            className="origin-top-left"
+            className="flex min-h-[inherit] origin-top-left flex-col justify-center"
             style={{
               transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
             }}
@@ -493,7 +526,7 @@ function FloorCanvas({
                     ),
                 )}
               </svg>
-              {labels.map(({ room, size, x, y }) => {
+              {labels.map(({ room, chip, size, x, y }) => {
                 const spot = spots?.get(room.id);
                 const share = (value: number) =>
                   `${Math.round(value * 10000) / 100}%`;
@@ -505,7 +538,7 @@ function FloorCanvas({
                     style={{
                       zIndex: room === selected ? 1 : undefined,
                       left: share(spot ? spot.x / screen.width : x),
-                      top: share(spot ? spot.y / screen.height : y),
+                      top: share(spot ? (spot.y - margin) / screen.height : y),
                       // The zoom is undone on the text, so a closer look keeps it sharp.
                       transform: `translate(-50%, -50%) scale(${1 / zoom.scale})`,
                     }}
@@ -516,6 +549,7 @@ function FloorCanvas({
                       language={language}
                       selected={room === selected}
                       compact={compact}
+                      chip={chip}
                       width={size.width}
                       onPick={() => pick(room)}
                     />
@@ -1225,12 +1259,20 @@ function roomSummary(
   );
 }
 
+/** A chip's single line: the room, and its temperature on the Climate layer. */
+function roomChipText(room: FloorplanRoomView, layer: FloorplanLayer): string {
+  return layer === "climate" && room.temperature
+    ? `${room.name} ${room.temperature.text}`
+    : room.name;
+}
+
 function RoomPill({
   room,
   layer,
   language,
   selected,
   compact,
+  chip,
   width,
   onPick,
 }: {
@@ -1240,12 +1282,16 @@ function RoomPill({
   selected: boolean;
   /** The smaller form a narrow plan uses. */
   compact: boolean;
+  /** One line without the state, for the rooms that are not selected. */
+  chip: boolean;
   /** From `roomLabelSize`, so the label fills the box it was placed with. */
   width: number;
   onPick: () => void;
 }) {
-  const summary = roomSummary(room, layer, language);
+  const summary = chip ? null : roomSummary(room, layer, language);
   const alert = layer === "security" && room.open > 0;
+  const lit =
+    layer === "lights" && (room.lightsOn > 0 || !!room.lighting?.on);
   return (
     <button
       type="button"
@@ -1253,9 +1299,14 @@ function RoomPill({
       data-room-pill={room.id}
       aria-pressed={selected}
       className={cn(
-        "box-border flex flex-col items-center rounded-[0.6rem] border border-foreground/8 bg-card/88 py-0.5 text-center shadow-[0_1px_2px_rgb(0_0_0/0.05),0_3px_10px_rgb(0_0_0/0.09)] backdrop-blur-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
+        // The tap area reaches past the label by less than the gap between two.
+        "relative box-border flex flex-col items-center rounded-[0.6rem] border border-foreground/8 bg-card/88 py-0.5 text-center shadow-[0_1px_2px_rgb(0_0_0/0.05),0_3px_10px_rgb(0_0_0/0.09)] backdrop-blur-sm outline-none after:absolute after:-inset-1 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
         compact ? "px-1.5" : "px-2",
-        selected && "border-foreground/30",
+        // Without their state line, chips carry it in their border.
+        chip && lit && "border-glow",
+        chip && alert && "border-destructive text-destructive",
+        selected &&
+          "border-[var(--plan-select)] bg-card shadow-[0_0_0_2px_color-mix(in_oklab,var(--plan-select)_35%,transparent),0_3px_10px_rgb(0_0_0/0.14)]",
       )}
       style={{ minWidth: width, width: "max-content", maxWidth: selected ? undefined : width }}
       onClick={onPick}
@@ -1268,7 +1319,7 @@ function RoomPill({
             : "text-[0.6875rem] leading-4",
         )}
       >
-        {room.name}
+        {chip ? roomChipText(room, layer) : room.name}
       </span>
       {summary && (
         <span
@@ -1354,7 +1405,7 @@ function RoomDock({
               data-slot="button"
               data-scene={scene.id}
               disabled={isBusy(scene.action.entityId)}
-              className="min-h-9 rounded-full border bg-muted px-3 text-xs font-medium outline-none transition-[background-color,scale] duration-150 hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:opacity-60"
+              className="min-h-11 rounded-full border bg-muted px-3.5 text-xs font-medium outline-none transition-[background-color,scale] duration-150 hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97] disabled:opacity-60"
               onClick={() => onAction(scene.action)}
             >
               {scene.name}
@@ -1364,7 +1415,7 @@ function RoomDock({
           <RouteLink
             route={{ screen: "room", areaId: room.areaId }}
             aria-label={t.openRoom(room.name)}
-            className="flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             {t.floorplanOpenRoom}
             <ArrowRight className="size-3.5" />
@@ -1444,7 +1495,8 @@ function Marker({
       disabled={isBusy(action.entityId)}
       className={cn(
         className,
-        "outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",
+        // The marker stays 32 px; its tap area reaches 44 px.
+        "relative outline-none after:absolute after:-inset-1.5 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",
       )}
       onClick={() => onAction(action)}
     >

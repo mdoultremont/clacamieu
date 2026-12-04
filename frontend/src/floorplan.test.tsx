@@ -610,7 +610,7 @@ describe("the plan", () => {
       container.querySelector('[data-room-pill="room-1"]')!.className,
     ).toContain("border");
   });
-  it("selects a tapped room and toggles its lights", async () => {
+  it("selects a room on the first tap and toggles its lights on the next", async () => {
     const { onAction } = await mount();
     const dock = () => container.querySelector("[data-dock]")!;
     expect(dock().getAttribute("data-dock")).toBe("room-1");
@@ -624,6 +624,9 @@ describe("the plan", () => {
     ).not.toBeNull();
     await click(container.querySelector('[data-room="room-1"]')!);
     expect(dock().getAttribute("data-dock")).toBe("room-1");
+    // Coming back to the living room selects it and leaves its lamps alone.
+    expect(onAction).not.toHaveBeenCalled();
+    await click(container.querySelector('[data-room="room-1"]')!);
     // Without a group, the lamps that are on turn off.
     expect(onAction.mock.calls.map(([action]) => action)).toEqual([
       {
@@ -635,6 +638,31 @@ describe("the plan", () => {
     ]);
     await click(container.querySelector('[data-room-pill="room-1"]')!);
     expect(onAction).toHaveBeenCalledTimes(2);
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    expect(onAction).toHaveBeenCalledTimes(2);
+    await click(container.querySelector('[data-dock] [aria-pressed]')!);
+    expect(onAction).toHaveBeenCalledTimes(3);
+  });
+  it("selects without toggling on the Climate layer, however often a room is tapped", async () => {
+    const { onAction } = await mount();
+    await click(button("Climate"));
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+  it("gives the dock's scenes, its room link, and switch markers a 44 px tap area", async () => {
+    await mount();
+    const dock = container.querySelector("[data-dock]")!;
+    expect(dock.querySelector("a")!.className).toContain("min-h-11");
+    for (const scene of dock.querySelectorAll("[data-scene]"))
+      expect(scene.className).toContain("min-h-11");
+    const kettle = [...container.querySelectorAll("button[title]")].find(
+      (button) => button.getAttribute("title") === "Kettle",
+    )!;
+    // A 32 px marker reaching 6 px further on every side.
+    expect(kettle.className).toContain("size-8");
+    expect(kettle.className).toContain("after:-inset-1.5");
   });
   it("docks the selected room's power, scenes, and a link to its page", async () => {
     const hass = fixture();
@@ -880,6 +908,43 @@ describe("room labels on a measured plan", () => {
     expect(boxes().every((box) => box.compact === compact)).toBe(true);
     expect(collisions(width)).toEqual([]);
     expect(container.textContent).toContain("Entrance hall");
+  });
+  it("spells out only the selected room's state on a phone", async () => {
+    measured(350);
+    const hass = fixture();
+    await mount({ hass });
+    const pill = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-room-pill="${id}"]`)!;
+    // The living room is selected: its name, then its lights.
+    expect(pill("room-1").querySelectorAll("span")).toHaveLength(2);
+    expect(pill("room-1").getAttribute("aria-pressed")).toBe("true");
+    expect(pill("room-2").querySelectorAll("span")).toHaveLength(1);
+    expect(pill("room-2").textContent).toBe("Pantry");
+    await click(pill("room-2"));
+    expect(pill("room-1").querySelectorAll("span")).toHaveLength(1);
+    expect(pill("room-1").textContent).toBe("Living room");
+    // Its lamp is on, which the one-line chip keeps in its border.
+    expect(pill("room-1").className).toContain("border-glow");
+    expect(pill("room-2").getAttribute("aria-pressed")).toBe("true");
+  });
+  it("keeps a room's temperature on its chip on the Climate layer", async () => {
+    measured(350);
+    await mount();
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    await click(button("Climate"));
+    const chip = container.querySelector('[data-room-pill="room-1"]')!;
+    expect(chip.querySelectorAll("span")).toHaveLength(1);
+    expect(chip.textContent).toMatch(/^Living room 24[.,]5/);
+  });
+  it("keeps the state line on every room of a wide plan", async () => {
+    measured(760);
+    await mount();
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    expect(
+      container
+        .querySelector('[data-room-pill="room-1"]')!
+        .querySelectorAll("span"),
+    ).toHaveLength(2);
   });
   it("would collide on a phone without the placement", async () => {
     await mount({ config: crowded() });
@@ -1785,6 +1850,56 @@ describe("the Plan page in Maison", () => {
       {},
       { entity_id: "light.lamp" },
     );
+  });
+  it("lays a section save over what another device saved first", async () => {
+    const { shadow, hass, stored } = await open("/plus/plan", true, plan());
+    const latest = {
+      ...stored,
+      revision: 3,
+      security: { hidden_entity_ids: [] },
+    };
+    const updates: Record<string, unknown>[] = [];
+    let current: Record<string, unknown> = stored;
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (message.type === "clacamieu/dashboard/config") return current;
+      if (message.type === "clacamieu/dashboard/config/update") {
+        updates.push(message);
+        if (updates.length === 1) {
+          current = latest;
+          throw { code: "conflict" };
+        }
+        return message;
+      }
+      return {};
+    });
+    const press = (label: string) =>
+      act(async () => {
+        [...shadow.querySelectorAll("button")]
+          .find(
+            (element) =>
+              element.textContent?.trim() === label ||
+              element.getAttribute("aria-label") === label,
+          )!
+          .click();
+      });
+    await press("Edit floor plan");
+    await act(async () => {
+      shadow.querySelector<HTMLButtonElement>('[data-room="room-2"]')!.click();
+    });
+    await press("Delete room");
+    await press("Save");
+    const expected = plan();
+    expected.floors[0].rooms.pop();
+    expect(updates).toHaveLength(2);
+    expect(updates[0]).toMatchObject({ expected_revision: 0 });
+    // The retry keeps the other device's Security change and adds the plan.
+    expect(updates[1]).toMatchObject({
+      expected_revision: 3,
+      security: { hidden_entity_ids: [] },
+      floorplan: expected,
+    });
+    expect(shadow.querySelector(".action-toast")).toBeNull();
+    expect(shadow.querySelector("h1")?.textContent).toBe("Floor plan");
   });
   it("saves the plan with the rest of the settings untouched", async () => {
     const { shadow, hass, stored } = await open("/plus/plan", true, plan());

@@ -478,6 +478,14 @@ a {
   --plan-glass-shine: 0.55;
   --plan-daylight: rgb(255 250 235 / 0.34);
   background: var(--plan-backdrop);
+  min-height: var(--plan-min-height, 0px);
+}
+/* On a phone the plan fills the screen between the layer switch and the
+   selected room's dock, and its labels spread into the room that leaves. */
+@media (max-width: 1023px) {
+  .page-content {
+    --plan-min-height: clamp(240px, calc(100dvh - 420px), 560px);
+  }
 }
 :host([data-theme="dark"]) .plan-scene {
   --plan-backdrop: radial-gradient(circle at 50% 38%, #2a282c 0%, #17161a 100%);

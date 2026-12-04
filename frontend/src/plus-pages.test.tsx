@@ -24,6 +24,7 @@ async function mount(path: string, admin = false, vacuum = true) {
         state: "docked",
         attributes: {
           supported_features: 8192,
+          battery_level: 100,
           rooms: [{ id: 1, name: "Study" }],
         },
         last_changed: "",
@@ -87,6 +88,9 @@ it("cleans the chosen rooms through the shared action path and shows its inline 
       element.textContent?.includes(text),
     )!;
   expect(shadow.textContent).toContain("Tap rooms to choose them");
+  // The status line may take a second row, so nothing cuts it mid-word.
+  const status = shadow.querySelector(".tray-card p.tabular-nums")!;
+  expect(status.className).toContain("line-clamp-2");
   expect(button("Clean everything")).toBeDefined();
   await act(async () => {
     button("Study").click();

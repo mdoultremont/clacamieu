@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
@@ -10,6 +11,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
+from homeassistant.util import dt as dt_util
 
 from custom_components.clacamieu.const import DOMAIN
 
@@ -33,6 +35,8 @@ COMMAND_GET_CYCLES = f"{DOMAIN}/dashboard/cycles"
 COMMAND_DISMISS_CYCLE = f"{DOMAIN}/dashboard/cycle/dismiss"
 
 
+# How far ahead of this server a phone's clock may run when it ends a cycle.
+CYCLE_CLOCK_SKEW = timedelta(minutes=5)
 MAX_CARDS = 100
 MAX_ROOMS = 500
 MAX_ENTITIES = 500
@@ -398,6 +402,21 @@ async def ws_dismiss_cycle(
             msg["id"],
             websocket_api.ERR_NOT_FOUND,
             f"Unknown entity: {msg['entity_id']}",
+        )
+        return
+    cycle_entity_ids = runtime.cycle_entity_ids
+    if cycle_entity_ids and msg["entity_id"] not in cycle_entity_ids:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            f"Not a cycle appliance: {msg['entity_id']}",
+        )
+        return
+    if dt_util.as_utc(msg["ended_at"]) > dt_util.utcnow() + CYCLE_CLOCK_SKEW:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            "A cycle cannot end in the future",
         )
         return
     await runtime.async_dismiss_cycle(msg["entity_id"], msg["ended_at"])

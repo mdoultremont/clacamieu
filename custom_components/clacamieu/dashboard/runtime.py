@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 STORAGE_KEY = f"{DOMAIN}.dashboard"
 STORAGE_VERSION = 2
 CONF_CYCLE_DISMISSALS = "cycle_dismissals"
+MAX_CYCLE_DISMISSALS = 500
 
 
 class DashboardStore(Store[dict[str, Any]]):
@@ -76,6 +77,16 @@ class DashboardRuntime:
             self.config = config
             return True
 
+    @property
+    def cycle_entity_ids(self) -> frozenset[str]:
+        """Return the entities an admin set to the cycle display in a room."""
+        return frozenset(
+            entity["entity_id"]
+            for room in self.config.rooms or []
+            for entity in room.get("entities") or []
+            if entity.get("display") == "cycle"
+        )
+
     async def async_dismiss_cycle(self, entity_id: str, ended_at: datetime) -> None:
         """Hide a cycle appliance's finished cycle until a later one ends."""
         ended = dt_util.as_utc(ended_at)
@@ -90,6 +101,14 @@ class DashboardRuntime:
             if parsed is not None and parsed.tzinfo is not None and parsed >= ended:
                 return
             dismissals = {**self.cycle_dismissals, entity_id: ended.isoformat()}
+            if len(dismissals) > MAX_CYCLE_DISMISSALS:
+                # ISO timestamps in UTC sort by time; malformed ones go first.
+                oldest = sorted(
+                    (key for key in dismissals if key != entity_id),
+                    key=lambda key: str(dismissals[key]),
+                )
+                for key in oldest[: len(dismissals) - MAX_CYCLE_DISMISSALS]:
+                    del dismissals[key]
             await self._async_save(self.config, dismissals)
             self.cycle_dismissals = dismissals
 

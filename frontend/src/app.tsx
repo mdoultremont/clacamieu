@@ -15,6 +15,9 @@ import { Security } from "./components/security";
 import { buildSecurityView } from "./security-view";
 import { buildVacuumView, type ServiceCatalog } from "./vacuum-view";
 import { Rooms } from "./components/rooms";
+import { RouteLink } from "./components/route-link";
+import { Tray } from "./components/tray";
+import { Button } from "./components/ui/button";
 import { Vacuum } from "./components/vacuum";
 import { System } from "./components/system";
 import { buildRoomView } from "./room-view";
@@ -78,9 +81,16 @@ export function App({
   const hassRef = useRef(hass);
   hassRef.current = hass;
   const [error, setError] = useState<string | null>(null);
+  // A Configuration draft built on settings another device has since changed.
+  const [staleDraft, setStaleDraft] = useState(false);
+  const [draftKey, setDraftKey] = useState(0);
+  const configRef = useRef(config);
+  configRef.current = config;
+  const editing = route.screen === "configuration";
   const t = messages(hass?.language ?? navigator.language);
   useEffect(() => {
     setError(null);
+    setStaleDraft(false);
     host.shadowRoot?.querySelector(".page-scroll")?.scrollTo?.(0, 0);
   }, [panelRoute?.path, host]);
   useEffect(() => {
@@ -105,6 +115,16 @@ export function App({
     };
   }, [hass?.callWS, configAttempt]);
   useEffect(() => {
+    // Another phone may have changed the settings while this one slept.
+    if (editing || !configLoaded) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible")
+        void fetchConfig().catch(() => {});
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [editing, configLoaded]);
+  useEffect(() => {
     if (!hass) return;
     let current = true;
     hass
@@ -121,6 +141,16 @@ export function App({
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+  async function fetchConfig(): Promise<DashboardConfig> {
+    const source = hassRef.current;
+    if (!source) throw new Error("No connection");
+    const latest = parseDashboardConfig(
+      await source.callWS<unknown>({ type: "clacamieu/dashboard/config" }),
+    );
+    configRef.current = latest;
+    setConfig(latest);
+    return latest;
+  }
   async function runAction(action: ServiceAction): Promise<boolean> {
     if (!hass) return false;
     return actions.run(action.entityId, async () => {
@@ -183,7 +213,7 @@ export function App({
       .callWS<unknown>({
         type: "clacamieu/dashboard/config/update",
         ...sections,
-        expected_revision: revision ?? config.revision ?? 0,
+        expected_revision: revision ?? configRef.current.revision ?? 0,
         rooms: next.rooms?.filter((room) => hass.areas[room.area_id]) ?? null,
         home_cards:
           next.home_cards?.map((card) =>
@@ -199,8 +229,36 @@ export function App({
         if (reason?.code === "conflict") setError(t.configConflict);
         throw reason;
       });
-    setConfig(parseDashboardConfig(saved));
+    const parsed = parseDashboardConfig(saved);
+    configRef.current = parsed;
+    setConfig(parsed);
   };
+  /**
+   * Saves one section on top of the latest settings. When another device saved
+   * first, the section is laid over what it saved and sent once more.
+   */
+  const saveSection = async (
+    merge: (latest: DashboardConfig) => DashboardConfig,
+  ) => {
+    try {
+      await saveConfig(merge(configRef.current));
+    } catch (reason) {
+      if ((reason as { code?: unknown } | null)?.code !== "conflict")
+        throw reason;
+      await saveConfig(merge(await fetchConfig()));
+      setError(null);
+    }
+  };
+  async function reloadDraft() {
+    try {
+      await fetchConfig();
+      setDraftKey((value) => value + 1);
+      setStaleDraft(false);
+      setError(null);
+    } catch {
+      setError(t.configLoadError);
+    }
+  }
   function openConfiguration() {
     openedInPanel.current = true;
     navigate(routePath({ screen: "configuration" }));
@@ -221,11 +279,18 @@ export function App({
       hass.user.is_admin &&
       configLoaded ? (
         <Configuration
+          key={draftKey}
           hass={hass}
           config={config}
           onCancel={leaveConfiguration}
           onSave={async (draft) => {
-            await saveConfig(draft);
+            try {
+              await saveConfig(draft);
+            } catch (reason) {
+              if ((reason as { code?: unknown } | null)?.code === "conflict")
+                setStaleDraft(true);
+              throw reason;
+            }
             leaveConfiguration();
             setError(null);
           }}
@@ -275,15 +340,30 @@ export function App({
                   onCustomize={
                     hass.user.is_admin && configLoaded
                       ? (hidden) =>
-                          saveConfig({
-                            ...config,
+                          saveSection((latest) => ({
+                            ...latest,
                             security: { hidden_entity_ids: hidden },
-                          })
+                          }))
                       : undefined
                   }
                 />
-              ) : route.screen === "rooms" ||
-                (route.screen === "room" && !room) ? (
+              ) : route.screen === "room" && !room ? (
+                <Tray>
+                  <div className="tray-card flex flex-col items-center gap-3 px-6 py-10 text-center">
+                    <h1 className="text-base font-semibold tracking-tight">
+                      {t.roomNotFound}
+                    </h1>
+                    <p className="max-w-sm text-sm text-pretty text-muted-foreground">
+                      {t.roomNotFoundDescription}
+                    </p>
+                    <Button className="mt-1 min-h-11" asChild>
+                      <RouteLink route={{ screen: "rooms" }}>
+                        {t.roomNotFoundBack}
+                      </RouteLink>
+                    </Button>
+                  </div>
+                </Tray>
+              ) : route.screen === "rooms" ? (
                 <Rooms
                   rooms={buildRoomCards(hass, config, controllers)}
                   hass={hass}
@@ -304,9 +384,9 @@ export function App({
                   onCustomize={
                     hass.user.is_admin && configLoaded
                       ? (entities) =>
-                          saveConfig(
+                          saveSection((latest) =>
                             withRoomEntities(
-                              config,
+                              latest,
                               hass,
                               route.areaId,
                               entities,
@@ -328,7 +408,10 @@ export function App({
                   onCustomize={
                     hass.user.is_admin && configLoaded
                       ? (sections) =>
-                          saveConfig({ ...config, vacuum: { sections } })
+                          saveSection((latest) => ({
+                            ...latest,
+                            vacuum: { sections },
+                          }))
                       : undefined
                   }
                 />
@@ -355,7 +438,8 @@ export function App({
                   isBusy={isBusy}
                   onSave={
                     hass.user.is_admin && configLoaded
-                      ? (floorplan) => saveConfig({ ...config, floorplan })
+                      ? (floorplan) =>
+                          saveSection((latest) => ({ ...latest, floorplan }))
                       : undefined
                   }
                 />
@@ -418,6 +502,15 @@ export function App({
           className="action-toast tray-card flex items-center gap-3 px-4 shadow-lg"
         >
           {error}
+          {staleDraft && editing && (
+            <button
+              type="button"
+              className="min-h-11 shrink-0 font-medium underline underline-offset-2"
+              onClick={reloadDraft}
+            >
+              {t.configReloadLatest}
+            </button>
+          )}
           <button
             type="button"
             className="grid size-11 shrink-0 place-items-center"

@@ -24,7 +24,10 @@ const dotClass = {
   off: "bg-muted-foreground/40",
 };
 
-/** One-line entity rows that open Home Assistant's more-info dialog. */
+/**
+ * Entity rows that open Home Assistant's more-info dialog. A long name wraps
+ * onto a second line, and on a narrow row the state stacks above its detail.
+ */
 export function EntityRows({
   rows,
   onMoreInfo,
@@ -53,7 +56,7 @@ export function EntityRows({
               )}
               <span
                 className={cn(
-                  "min-w-0 flex-1 truncate",
+                  "line-clamp-2 min-w-0 flex-1 text-pretty [overflow-wrap:anywhere]",
                   row.unavailable && "text-muted-foreground",
                   row.alert && "font-medium",
                 )}
@@ -62,14 +65,14 @@ export function EntityRows({
               </span>
               <span
                 className={cn(
-                  "shrink-0 text-right text-xs tabular-nums",
+                  "flex max-w-[55%] shrink-0 flex-col items-end text-right text-xs tabular-nums sm:max-w-none sm:flex-row sm:gap-1",
                   row.alert ? "text-air-poor" : "text-muted-foreground",
                 )}
               >
                 <span className={cn(row.active && "font-semibold text-foreground")}>
                   {row.value}
                 </span>
-                {row.detail && ` ${row.detail}`}
+                {row.detail && <span>{row.detail}</span>}
               </span>
             </button>
           </li>

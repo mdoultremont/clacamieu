@@ -35,9 +35,18 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
     let active = true;
     async function load() {
       const source = latestHass.current;
-      const prefs = await source
-        .callWS<EnergyPrefs>({ type: "energy/get_prefs" })
-        .catch(() => null);
+      let prefs: EnergyPrefs | null;
+      try {
+        prefs = await source.callWS<EnergyPrefs>({ type: "energy/get_prefs" });
+      } catch (reason) {
+        // Home Assistant answers "not_found" until energy is set up. Anything
+        // else is a failed request, which a retry can fix.
+        if ((reason as { code?: unknown } | null)?.code !== "not_found") {
+          if (active) setState({ status: "error" });
+          return;
+        }
+        prefs = null;
+      }
       if (!active) return;
       if (!prefs || !energySources(prefs).statisticIds.length) {
         setState({ status: "empty" });
