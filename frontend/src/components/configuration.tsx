@@ -1,3 +1,4 @@
+import { Co2Label } from "./co2-label";
 import { guardNavigation } from "../navigation";
 import { useMemo, useEffect, useReducer, useRef, useState } from "react";
 import {
@@ -730,7 +731,7 @@ function RoomOptions({
         return (
           <div key={key} className="space-y-2">
             <label htmlFor={`room-${key}`} className="block font-medium">
-              {t[label]}
+              <Co2Label text={t[label]} />
             </label>
             <Select
               value={selected ?? "automatic"}

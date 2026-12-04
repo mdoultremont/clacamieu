@@ -380,6 +380,7 @@ export const fr: Messages = {
   sensorWet: "Humide",
   sensorDry: "Sec",
   leakDetected: "Fuite",
+  activityLoadError: "Impossible de charger l’activité.",
   activity: "Activité",
   noActivity: "Rien ne s'est passé ces dernières 24 heures.",
   today: "Aujourd'hui",
@@ -483,6 +484,7 @@ export const fr: Messages = {
     "Certaines statistiques manquent. Les totaux incluent les relevés disponibles.",
   energyDevicesOnly:
     "Aucun relevé du compteur réseau. Les totaux additionnent les appareils mesurés.",
+  energyNoReadings: "Aucun relevé kWh",
   energyNoData: "Aucune donnée",
   energyNothingYet: {
     day: "Aucune consommation enregistrée aujourd’hui pour l’instant",

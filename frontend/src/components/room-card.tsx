@@ -118,7 +118,7 @@ export function RoomLightButton({
         "relative z-20 grid size-9 shrink-0 place-items-center rounded-lg outline-none after:absolute after:-inset-1 transition-[background-color,color,box-shadow,scale] duration-200 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 disabled:opacity-60",
         lighting.on
           ? "bg-glow text-glow-foreground shadow-[0_6px_18px_-8px_var(--glow)]"
-          : "bg-muted text-muted-foreground",
+          : "border border-border/80 bg-secondary/70 text-muted-foreground",
       )}
     >
       {lighting.available ? (
@@ -147,7 +147,7 @@ export function RoomMarks({
   if (!hasDeviceMarks(room)) return null;
   return (
     <div className={cn("flex shrink-0 items-center gap-2.5", className)}>
-      {room.offline > 0 && (
+      {room.offline > 0 && !(detail === "bare" && room.battery && room.battery.level <= 10) && (
         <Mark
           icon={WifiOff}
           label={t.devicesOffline(room.offline)}
@@ -159,8 +159,7 @@ export function RoomMarks({
           icon={BatteryLow}
           label={t.lowBattery(room.battery.value)}
           text={
-            detail !== "bare" &&
-            (detail !== "icons" || room.battery.level <= 10)
+            room.battery.level <= 10 || (detail !== "bare" && detail !== "icons")
               ? room.battery.value
               : null
           }
@@ -233,7 +232,7 @@ export function fitFooterItems(
   return kept.sort((a, b) => a - b);
 }
 
-/** The marks from widest to narrowest: all text, no offline count, icons with critical battery levels, then icons alone. */
+/** The marks from widest to narrowest: all text, no offline count, icons with critical battery levels, then critical battery alone or bare icons. */
 export const markDetails = ["full", "count", "icons", "bare"] as const;
 export type MarkDetail = (typeof markDetails)[number];
 

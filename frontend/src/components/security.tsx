@@ -390,7 +390,7 @@ function Activity({
   onMoreInfo: (entityId: string) => void;
 }) {
   const t = messages(hass.language);
-  const entries = useActivity(hass);
+  const { entries, error, retry } = useActivity(hass);
   const logbook = `/logbook?entity_id=${activityEntityIds(hass).join(",")}`;
   const id = useId();
   const [expanded, setExpanded] = useState(false);
@@ -398,7 +398,12 @@ function Activity({
     () => (entries ? buildActivity(hass, entries, new Date()) : []),
     [hass, entries],
   );
-  if (entries === null) return null;
+  if (entries === null) return error ? (
+    <section className="flex items-center justify-between gap-3">
+      <p role="status">{t.activityLoadError}</p>
+      <Button variant="outline" className="min-h-11" onClick={retry}>{t.retry}</Button>
+    </section>
+  ) : null;
   const total = all.reduce((count, day) => count + day.events.length, 0);
   // Show the newest events first, and the rest on demand.
   let budget = expanded ? total : collapsedEvents;

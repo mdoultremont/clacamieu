@@ -1,3 +1,4 @@
+import { Co2Label } from "./co2-label";
 import {
   ArrowDown,
   ArrowUp,
@@ -784,7 +785,7 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
           className={cn("space-y-2", readings.length > 0 && "border-t pt-4")}
         >
           <div className="flex items-baseline justify-between gap-3">
-            <p className="text-xs text-muted-foreground">{t.co2}</p>
+            <p className="text-xs text-muted-foreground"><Co2Label text={t.co2} /></p>
             {view.air && (
               <p
                 className={cn(

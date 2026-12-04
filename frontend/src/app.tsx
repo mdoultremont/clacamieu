@@ -116,7 +116,9 @@ export function App(props: { store: PanelStore; host: ClacamieuPanel }) {
   }, [language, ready]);
   // The error screen offers a reload, which fetches the language again.
   if (failure) throw failure;
-  return ready ? <Maison {...props} /> : null;
+  return ready ? <Maison {...props} /> : (
+    <div className="loading" role="status" aria-busy="true">…</div>
+  );
 }
 
 function Maison({
@@ -213,22 +215,18 @@ function Maison({
     setStaleDraft(false);
   }, [path]);
   // The conflict toast offers a reload, so it stays until the user answers.
-  const toastStays = staleDraft && editing;
   useEffect(() => {
-    if (!error || toastStays) return;
+    if (!error || staleDraft) return;
     const timer = window.setTimeout(() => setError(null), toastMs);
     return () => window.clearTimeout(timer);
-  }, [error, toastStays]);
+  }, [error, staleDraft]);
   useEffect(() => {
-    // Every tab is a tap away; fetch them once the first screen has settled.
+    const connection = (navigator as Navigator & {
+      connection?: { saveData?: boolean };
+    }).connection;
+    if (connection?.saveData) return;
     const timer = window.setTimeout(() => {
-      for (const load of [
-        loadRoom,
-        loadSecurity,
-        loadRooms,
-        loadEnergy,
-        loadMore,
-      ])
+      for (const load of [loadRooms, loadSecurity])
         void load().catch(() => {});
     }, 2000);
     return () => window.clearTimeout(timer);
@@ -283,14 +281,16 @@ function Maison({
   useEffect(() => {
     return pollWhileVisible(() => setNow(new Date()), 60_000, false);
   }, []);
-  async function fetchConfig(): Promise<DashboardConfig> {
+  async function fetchConfig(apply = true): Promise<DashboardConfig> {
     const source = hassRef.current;
     if (!source) throw new Error("No connection");
     const latest = parseDashboardConfig(
       await source.callWS<unknown>({ type: "clacamieu/dashboard/config" }),
     );
-    configRef.current = latest;
-    setConfig(latest);
+    if (apply) {
+      configRef.current = latest;
+      setConfig(latest);
+    }
     return latest;
   }
   async function runAction(action: ServiceAction): Promise<boolean> {
@@ -408,19 +408,28 @@ function Maison({
     configRef.current = parsed;
     setConfig(parsed);
   };
-  /**
-   * Saves one section on top of the latest settings. When another device saved
-   * first, the section is laid over what it saved and sent once more.
-   */
   const saveSection = async (
+    section: "security" | "rooms" | "vacuum" | "floorplan",
     merge: (latest: DashboardConfig) => DashboardConfig,
+    base = config,
   ) => {
     try {
-      await saveConfig(merge(configRef.current));
+      await saveConfig({ ...merge(base), revision: base.revision ?? 0 });
     } catch (reason) {
       if ((reason as { code?: unknown } | null)?.code !== "conflict")
         throw reason;
-      await saveConfig(merge(await fetchConfig()));
+      const latest = await fetchConfig(false);
+      if (JSON.stringify(base[section]) !== JSON.stringify(latest[section])) {
+        setStaleDraft(true);
+        throw reason;
+      }
+      try {
+        await saveConfig(merge(latest));
+      } catch (retryError) {
+        if ((retryError as { code?: unknown } | null)?.code === "conflict")
+          setStaleDraft(true);
+        throw retryError;
+      }
       setError(null);
     }
   };
@@ -499,7 +508,7 @@ function Maison({
                   </button>
                 </div>
               )}
-              <ErrorBoundary key={path} inline language={() => hass.language}>
+              <ErrorBoundary key={`${path}:${draftKey}`} inline language={() => hass.language}>
                 <Suspense
                   fallback={
                     <p role="status" className="px-1 text-muted-foreground">
@@ -532,7 +541,7 @@ function Maison({
                       onCustomize={
                         hass.user.is_admin && configLoaded
                           ? (hidden) =>
-                              saveSection((latest) => ({
+                              saveSection("security", (latest) => ({
                                 ...latest,
                                 security: { hidden_entity_ids: hidden },
                               }))
@@ -580,7 +589,7 @@ function Maison({
                               const { withRoomEntities } = await import(
                                 "./config-editor"
                               );
-                              await saveSection((latest) =>
+                              await saveSection("rooms", (latest) =>
                                 withRoomEntities(
                                   latest,
                                   hass,
@@ -607,7 +616,7 @@ function Maison({
                       onCustomize={
                         hass.user.is_admin && configLoaded
                           ? (sections) =>
-                              saveSection((latest) => ({
+                              saveSection("vacuum", (latest) => ({
                                 ...latest,
                                 vacuum: { sections },
                               }))
@@ -629,8 +638,8 @@ function Maison({
                       isBusy={isBusy}
                       onSave={
                         hass.user.is_admin && configLoaded
-                          ? (floorplan) =>
-                              saveSection((latest) => ({ ...latest, floorplan }))
+                          ? (floorplan, base) =>
+                              saveSection("floorplan", (latest) => ({ ...latest, floorplan }), base)
                           : undefined
                       }
                     />
@@ -695,7 +704,7 @@ function Maison({
           className="action-toast tray-card flex items-center gap-3 px-4 shadow-lg"
         >
           {error}
-          {staleDraft && editing && (
+          {staleDraft && (
             <button
               type="button"
               className="min-h-11 shrink-0 font-medium underline underline-offset-2"

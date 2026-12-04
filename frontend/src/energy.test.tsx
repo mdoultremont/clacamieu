@@ -206,9 +206,11 @@ describe("energy screen and loading", () => {
     });
     await mount();
     expect(container.textContent).toContain("Included in Parent");
+    expect(container.textContent).toContain("No kWh recorded");
     hass.language = "fr";
     await mount();
     expect(container.textContent).toContain("Inclus dans Parent");
+    expect(container.textContent).toContain("Aucun relevé kWh");
   });
   it("draws an empty current bucket in the foreground", async () => {
     await mount();

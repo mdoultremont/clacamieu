@@ -27,10 +27,11 @@ export function formatClimate(
   value: number | null,
   language: string,
   unit: string,
+  compact = false,
 ): string | null {
   if (value === null) return null;
   const temperature = unit === "°C" || unit === "°F";
-  return `${numberFormat(language, temperature ? 1 : 0).format(value)}${temperature ? "" : " "}${unit}`;
+  return `${numberFormat(language, temperature ? 1 : 0).format(value)}${temperature ? "" : " "}${temperature && compact ? "°" : unit}`;
 }
 
 export function buildComfortView(
@@ -92,6 +93,7 @@ export function buildComfortView(
       average("temperature"),
       hass.language,
       temperatureUnit,
+      true,
     ),
     humidity: formatClimate(average("humidity"), hass.language, "%"),
     rooms,

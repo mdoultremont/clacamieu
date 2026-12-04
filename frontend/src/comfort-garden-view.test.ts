@@ -93,7 +93,7 @@ describe("comfort climate", () => {
       ],
     };
     expect(buildComfortView(hass, config)).toMatchObject({
-      temperature: "21,0°C",
+      temperature: "21,0°",
       humidity: "60 %",
       rooms: [
         { id: "room_b", temperature: 22 },
@@ -108,7 +108,7 @@ describe("comfort climate", () => {
         ...automatic,
         rooms: [{ area_id: "room_a", hidden: true }, { area_id: "room_b" }],
       }).temperature,
-    ).toBe("24,0°C");
+    ).toBe("24,0°");
   });
   it.each([
     ["39.9", "Sec", false],

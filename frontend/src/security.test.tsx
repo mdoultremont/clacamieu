@@ -184,6 +184,16 @@ describe("security controls", () => {
     await mount(fixture());
     expect(container.querySelector("[data-attention]")).toBeNull();
   });
+  it("retries an initial activity read from the Security screen", async () => {
+    const hass = fixture();
+    vi.mocked(hass.callWS).mockRejectedValueOnce(new Error("Disconnected"));
+    await mount(hass);
+    expect(container.textContent).toContain("Unable to load activity.");
+    await act(async () => button(container, "Try again").click());
+    expect(container.textContent).not.toContain("Unable to load activity.");
+    expect(container.textContent).toContain("Activity");
+  });
+
   it("lists recent activity, shows more on demand and opens more-info", async () => {
     const hass = fixture();
     hass.states["binary_sensor.door"] = {

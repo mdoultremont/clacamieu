@@ -83,10 +83,10 @@ export function Floorplan({
   isBusy: (entityId: string) => boolean;
   onAction: Act;
   /** Saves the plan; absent for non-admins. */
-  onSave?: (floorplan: FloorplanConfig) => Promise<void>;
+  onSave?: (floorplan: FloorplanConfig, base: DashboardConfig) => Promise<void>;
 }) {
   const t = messages(hass.language);
-  const [draft, setDraft] = useState<FloorplanConfig | null>(null);
+  const [draft, setDraft] = useState<{ plan: FloorplanConfig; base: DashboardConfig } | null>(null);
   const [floorId, setFloorId] = useState<string | null>(null);
   const [layer, setLayer] = useState<FloorplanLayer>("lights");
   const editing = Boolean(draft && onSave);
@@ -102,11 +102,11 @@ export function Floorplan({
           hass={hass}
           config={config}
           controllers={controllers}
-          initial={draft}
+          initial={draft.plan}
           initialFloorId={floorId}
           onCancel={() => setDraft(null)}
           onSave={async (floorplan) => {
-            await onSave(floorplan);
+            await onSave(floorplan, draft.base);
             setDraft(null);
           }}
         />
@@ -130,7 +130,7 @@ export function Floorplan({
               className="size-11 shrink-0 text-muted-foreground"
               aria-label={t.floorplanEdit}
               title={t.floorplanEdit}
-              onClick={() => setDraft(config.floorplan ?? { floors: [] })}
+              onClick={() => setDraft({ plan: config.floorplan ?? { floors: [] }, base: config })}
             >
               <Pencil />
             </Button>
@@ -153,7 +153,7 @@ export function Floorplan({
             {onSave && (
               <Button
                 className="mt-1 min-h-11"
-                onClick={() => setDraft(defaultFloorplan(hass))}
+                onClick={() => setDraft({ plan: defaultFloorplan(hass), base: config })}
               >
                 {t.floorplanCreate}
               </Button>
@@ -165,7 +165,7 @@ export function Floorplan({
           <div className="flex flex-wrap items-center justify-between gap-2">
             {view.floors.length > 1 && (
               <Segmented
-                className="max-w-full flex-wrap"
+                className="w-full flex-wrap"
                 aria-label={t.floorplanFloors}
                 value={floor.id}
                 onValueChange={setFloorId}
@@ -174,7 +174,7 @@ export function Floorplan({
                   <SegmentedItem
                     key={entry.id}
                     value={entry.id}
-                    className="min-h-11 flex-none"
+                    className="min-h-11"
                   >
                     {entry.name}
                   </SegmentedItem>
@@ -182,7 +182,7 @@ export function Floorplan({
               </Segmented>
             )}
             <Segmented
-              className="max-w-full flex-wrap"
+              className="w-full flex-wrap"
               aria-label={t.floorplanLayer}
               value={layer}
               onValueChange={(value) => setLayer(value as FloorplanLayer)}
@@ -191,7 +191,7 @@ export function Floorplan({
                 <SegmentedItem
                   key={value}
                   value={value}
-                  className="min-h-11 flex-none"
+                  className="min-h-11"
                 >
                   {t.floorplanLayers[value]}
                 </SegmentedItem>

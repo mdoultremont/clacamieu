@@ -31,7 +31,7 @@ export function useClimateHistory(
         })
         .then(
           (result) => active && setHistory(result ?? {}),
-          () => active && setHistory({}),
+          () => undefined,
         );
     const stop = pollWhileVisible(load, refreshMs);
     return () => {

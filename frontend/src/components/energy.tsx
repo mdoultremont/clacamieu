@@ -352,7 +352,7 @@ function EnergyBreakdown({
                     </ItemDescription>
                   )}
                   <ItemDescription className="tabular-nums">
-                    {energy(device.kwh)}
+                    {device.kwh === null ? t.energyNoReadings : energy(device.kwh)}
                     {device.share !== null && ` · ${number(device.share, 1)} %`}
                   </ItemDescription>
                 </ItemContent>

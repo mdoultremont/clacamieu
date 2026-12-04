@@ -1,3 +1,4 @@
+import { Co2Label } from "./co2-label";
 import { cn } from "cn";
 import { messages } from "../i18n";
 import {
@@ -91,7 +92,7 @@ export function RoomLargeCard({
         {co2 && (
           <div className="flex items-center gap-2.5">
             <dl className="flex shrink-0 items-baseline gap-2">
-              <dt className="text-xs text-muted-foreground">{t.co2}</dt>
+              <dt className="text-xs text-muted-foreground"><Co2Label text={t.co2} /></dt>
               <dd
                 className={cn(
                   "text-[0.9375rem] font-semibold tracking-tight tabular-nums",

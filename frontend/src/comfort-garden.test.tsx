@@ -96,13 +96,13 @@ describe("Plus climate pages", () => {
       panel.route = { prefix: "/clacamieu", path: "/plus/confort" };
     });
     expect(panel.shadowRoot!.textContent).toContain(
-      "Indoor average · 20.0°C · 80 %",
+      "Indoor average · 20.0° · 80 %",
     );
     expect(
       panel.shadowRoot!.querySelector('a[href="/clacamieu/pieces/room"]')
         ?.textContent,
-    ).toContain("High CO₂");
-    await click(panel, "CO₂");
+    ).toContain("High CO2");
+    await click(panel, "CO2");
     expect(
       panel.shadowRoot!.querySelector('[data-slot="comfort-headline"]')
         ?.textContent,

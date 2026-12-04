@@ -58,7 +58,7 @@ it("renders Maison only once its language has arrived", async () => {
   const host = document.createElement("div") as never;
   act(() => root.render(<App store={store} host={host} />));
   expect(i18n.hasLocale("fr")).toBe(false);
-  expect(container.textContent).toBe("");
+  expect(container.querySelector('[role="status"][aria-busy="true"]')?.textContent).toBe("…");
   await act(async () => {
     await i18n.loadLocale("fr");
   });

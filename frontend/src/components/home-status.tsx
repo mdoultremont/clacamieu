@@ -103,8 +103,7 @@ export function AlarmCard({
 }) {
   const t = messages(language);
   const alerts = [security.openings, security.leaks, security.detectors]
-    .filter((group) => group.alert)
-    .map((group) => group.summary);
+    .filter((group) => group.alert);
   const { openings } = security;
   return (
     <StatusCard
@@ -115,7 +114,12 @@ export function AlarmCard({
       route={{ screen: "security" }}
       alert={
         alerts.length > 0 && (
-          <span className="truncate">{alerts.join(" · ")}</span>
+          <span className="truncate">{alerts.map((group, index) => (
+            <Fragment key={index}>
+              {index > 0 && " · "}{group.stateSummary}
+              {group.unavailableSummary && <span className="text-muted-foreground"> · {group.unavailableSummary}</span>}
+            </Fragment>
+          ))}</span>
         )
       }
       info={

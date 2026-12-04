@@ -1434,7 +1434,7 @@ describe("the editor", () => {
       expect(sheet()).toBeNull();
     }
     await click(button("Save"));
-    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan(), expect.objectContaining({ floorplan: plan() }));
   });
   it("names furniture in French for a French user", async () => {
     await mount({ hass: fixture(true, "fr"), config: furnished() });
@@ -1865,7 +1865,7 @@ describe("the editor", () => {
   it("returns to the plan once the save succeeds", async () => {
     const { onSave, render } = await edit();
     await click(button("Save"));
-    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan(), expect.objectContaining({ floorplan: plan() }));
     await render();
     expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
   });
@@ -1940,11 +1940,12 @@ describe("the Plan page in Maison", () => {
       { entity_id: "light.lamp" },
     );
   });
-  it("lays a section save over what another device saved first", async () => {
+  it.each(["security", "floorplan"])("handles a concurrent %s edit while saving the floor plan", async (section) => {
     const { shadow, hass, stored } = await open("/plus/plan", true, plan());
     const latest = {
       ...stored,
       revision: 3,
+      ...(section === "floorplan" ? { floorplan: { floors: [] } } : {}),
       security: { hidden_entity_ids: [] },
     };
     const updates: Record<string, unknown>[] = [];
@@ -1979,6 +1980,14 @@ describe("the Plan page in Maison", () => {
     await press("Save");
     const expected = plan();
     expected.floors[0].rooms.pop();
+    if (section === "floorplan") {
+      expect(updates).toHaveLength(1);
+      expect(shadow.querySelector(".action-toast")?.textContent).toContain("Reload latest");
+      await press("Reload latest");
+      expect(shadow.querySelector(".action-toast")).toBeNull();
+      expect(shadow.querySelector('[data-room="room-1"]')).toBeNull();
+      return;
+    }
     expect(updates).toHaveLength(2);
     expect(updates[0]).toMatchObject({ expected_revision: 0 });
     // The retry keeps the other device's Security change and adds the plan.

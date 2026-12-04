@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import { useEffect, useRef, useState } from "react";
 import {
   computeNightlyBaseload,
@@ -130,7 +131,6 @@ export function useNightlyBaseload(
     setEstimate(known());
     if (!gridKey && !plugKey) return;
     let active = true;
-    let timer: number;
     async function load() {
       try {
         const result = await loadNightlyBaseload(
@@ -143,12 +143,11 @@ export function useNightlyBaseload(
       } catch {
         if (active) setEstimate(null);
       }
-      if (active) timer = window.setTimeout(load, baseloadTtlMs);
     }
-    void load();
+    const stop = pollWhileVisible(load, baseloadTtlMs);
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      stop();
     };
   }, [hass.callWS, gridKey, plugKey, timeZone]);
   const price = resolveLivePricePerKwh(prefs, hass);

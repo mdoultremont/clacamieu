@@ -375,6 +375,7 @@ export const en = {
   sensorWet: "Wet",
   sensorDry: "Dry",
   leakDetected: "Leak",
+  activityLoadError: "Unable to load activity.",
   activity: "Activity",
   noActivity: "Nothing happened in the last 24 hours.",
   today: "Today",
@@ -482,6 +483,7 @@ export const en = {
     "Some statistics are missing. Totals include available readings.",
   energyDevicesOnly:
     "No grid meter readings. Totals add up the measured devices.",
+  energyNoReadings: "No kWh recorded",
   energyNoData: "No data",
   energyNothingYet: {
     day: "No consumption recorded yet today",

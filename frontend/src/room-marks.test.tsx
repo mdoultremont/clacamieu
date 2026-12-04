@@ -61,9 +61,10 @@ it.each<[MarkDetail, boolean]>([
   },
 );
 
-it("keeps only the icons when the tile has no room for a battery level", async () => {
+it("keeps the critical percentage ahead of the offline icon", async () => {
   await render(<RoomMarks room={room} language="en" detail="bare" />);
-  expect(battery().textContent).toBe("");
+  expect(battery().textContent).toBe("5 %");
+  expect(container.querySelectorAll("svg")).toHaveLength(1);
   expect(battery().querySelector("svg")).not.toBeNull();
   expect(battery().className).toContain("text-destructive");
 });
@@ -109,14 +110,14 @@ it("shows a CO₂ alert whole beside an offline device and a critical battery", 
   );
   const line = container.querySelector(".tray")!.lastElementChild!;
   const [readings, marks] = line.children;
-  // 80 + 12 + 66 px overflows the 153 px line, so the battery level goes.
+  // 80 + 12 + 66 px overflows the 153 px line, so the offline icon goes.
   expect(
     [...readings.children]
       .filter((child) => !child.hasAttribute("aria-hidden"))
       .map((child) => child.textContent),
   ).toEqual(["1,338 ppm"]);
-  expect(marks.textContent).toBe("");
-  expect(marks.querySelectorAll("svg")).toHaveLength(2);
+  expect(marks.textContent).toBe("5 %");
+  expect(marks.querySelectorAll("svg")).toHaveLength(1);
   expect(
     marks.querySelector('[aria-label="Battery 5 %"]')!.className,
   ).toContain("text-destructive");
@@ -134,6 +135,7 @@ it("toggles the room's lights from a 44 px tap area around its icon", async () =
   );
   const button = container.querySelector("button")!;
   // A 36 px icon reaching 4 px further on every side.
+  expect(button.className).toContain("border-border/80");
   expect(button.className).toContain("size-9");
   expect(button.className).toContain("after:-inset-1");
   await act(async () => button.click());

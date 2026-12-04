@@ -42,6 +42,13 @@ export function useMapZoom(
     let moved = false;
     let lastTap: { time: number; point: Point } | null = null;
 
+    const capture = (id: number) => {
+      try {
+        element.setPointerCapture(id);
+      } catch {
+        // The browser may already have canceled the pointer.
+      }
+    };
     const down = (event: PointerEvent) => {
       // A mouse released outside the frame never sent its pointerup here.
       if (event.pointerType !== "touch") pointers.clear();
@@ -69,7 +76,7 @@ export function useMapZoom(
         const to = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
         if (!moved) {
           moved = true;
-          for (const id of pointers.keys()) element.setPointerCapture(id);
+          for (const id of pointers.keys()) capture(id);
         }
         update((zoom) =>
           panBy(
@@ -85,7 +92,7 @@ export function useMapZoom(
       if (!moved) {
         if (Math.hypot(point.x - start.x, point.y - start.y) < 6) return;
         moved = true;
-        element.setPointerCapture(event.pointerId);
+        capture(event.pointerId);
       }
       update((zoom) =>
         panBy(

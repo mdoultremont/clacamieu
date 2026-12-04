@@ -1,3 +1,4 @@
+import { Co2Label } from "./co2-label";
 import type { DashboardConfig, HassLike } from "../types";
 import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "cn";
@@ -53,14 +54,14 @@ export function Comfort({
         </p>
       </header>
       <Segmented
-        className="max-w-full flex-wrap"
+        className="w-full flex-wrap"
         aria-label={t.comfortFilter}
         value={filter}
         onValueChange={(value) => setFilter(value as ComfortFilter)}
       >
         {filters.map(({ key, label }) => (
-          <SegmentedItem key={key} value={key} className="min-h-11 flex-none">
-            {label}
+          <SegmentedItem key={key} value={key} className="min-h-11 flex-auto">
+            <Co2Label text={label} />
           </SegmentedItem>
         ))}
       </Segmented>
@@ -70,6 +71,7 @@ export function Comfort({
             room.temperature,
             language,
             room.temperatureUnit,
+            true,
           );
           const humidity = formatClimate(room.humidity, language, "%");
           const co2 = formatClimate(room.co2, language, "ppm");
@@ -77,6 +79,7 @@ export function Comfort({
             room.dewPoint,
             language,
             room.dewPointUnit,
+            true,
           );
           const headline =
             filter === "all"
@@ -115,7 +118,7 @@ export function Comfort({
                             : "text-muted-foreground",
                         )}
                       >
-                        {subtitle}
+                        <Co2Label text={subtitle} />
                       </p>
                     )}
                   </div>
@@ -128,7 +131,7 @@ export function Comfort({
                 </div>
                 {room.co2 !== null && (
                   <MeterRow
-                    label={t.co2}
+                    label={<Co2Label text={t.co2} />}
                     value={co2!}
                     alert={room.co2 > 1200}
                     meter={<Meter value={room.co2} scale={co2Scale} />}
@@ -169,7 +172,7 @@ function MeterRow({
   alert,
   meter,
 }: {
-  label: string;
+  label: ReactNode;
   value: string;
   alert: boolean;
   meter: ReactNode;

@@ -22,6 +22,8 @@ export type AlarmMode = (typeof alarmModes)[number] & {
 };
 export interface SecuritySensorGroup {
   summary: string;
+  stateSummary: string;
+  unavailableSummary: string;
   alert: boolean;
   sensors: SensorRow[];
   /** Sensors an admin left out of Security. */
@@ -94,8 +96,11 @@ export function buildSecurityView(
       : active
         ? activeSummary(active)
         : safeSummary(closed, active + closed);
+    const unavailableSummary = unavailable ? t.securityUnavailable(unavailable) : "";
     return {
-      summary: [summary, unavailable ? t.securityUnavailable(unavailable) : ""]
+      stateSummary: summary,
+      unavailableSummary,
+      summary: [summary, unavailableSummary]
         .filter(Boolean)
         .join(" · "),
       alert: active > 0,
