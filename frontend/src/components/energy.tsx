@@ -1,15 +1,24 @@
-import { Fragment, useId, useState } from "react";
+import { Fragment, useId, useMemo, useRef, useState } from "react";
 import { Tray } from "./tray";
 import { Plug } from "lucide-react";
+import { cycleAppliances } from "../cycle-view";
+import {
+  buildEnergyLiveView,
+  visiblePlugReadings,
+} from "../energy-live-view";
 import {
   buildEnergyView,
   type EnergyBucket,
   type EnergyPeriod,
+  type EnergyPrefs,
   type EnergyView,
 } from "../energy-view";
 import { locale, messages } from "../i18n";
-import type { HassLike } from "../types";
+import type { DashboardConfig, HassLike } from "../types";
+import { useCycles } from "../use-cycles";
 import { useEnergy } from "../use-energy";
+import { useNightlyBaseload } from "../use-energy-live";
+import { EnergyLiveSankey } from "./energy-live-sankey";
 import { ItemSection } from "./item-section";
 import { Button } from "./ui/button";
 import {
@@ -23,15 +32,40 @@ import {
 } from "./ui/item";
 import { Segmented, SegmentedItem } from "./ui/segmented";
 
-export function Energy({ hass }: { hass: HassLike }) {
+const noConfig: DashboardConfig = { home_cards: null, rooms: null };
+
+export function Energy({
+  hass,
+  config = noConfig,
+  now,
+}: {
+  hass: HassLike;
+  config?: DashboardConfig;
+  now?: Date;
+}) {
   const [period, setPeriod] = useState<EnergyPeriod>("day");
   const { state, reload } = useEnergy(hass, period);
+  const lastPrefs = useRef<EnergyPrefs | null>(null);
+  if (state.status === "ready") lastPrefs.current = state.prefs;
+  const prefs = state.status === "ready" ? state.prefs : lastPrefs.current;
+  const fallbackNow = useMemo(() => new Date(), []);
+  const liveNow = now ?? (state.status === "ready" ? state.now : fallbackNow);
+  const visiblePlugs = visiblePlugReadings(hass, config);
+  const cycles = useCycles(hass, cycleAppliances(hass, config), liveNow);
+  const baseload = useNightlyBaseload(hass, prefs, visiblePlugs);
+  const live = buildEnergyLiveView(hass, config, prefs, cycles, baseload);
+  const showLive =
+    state.status === "ready" ||
+    visiblePlugs.length > 0 ||
+    live.totalWatts > 0 ||
+    baseload !== null;
   const t = messages(hass.language);
   return (
     <>
       <header>
         <h1 className="text-xl font-semibold tracking-tight">{t.energy}</h1>
       </header>
+      {showLive && <EnergyLiveSankey view={live} language={hass.language} />}
       <Segmented
         value={period}
         aria-label={t.energyPeriod}
@@ -115,11 +149,6 @@ function EnergyContent({
       : `${new Intl.NumberFormat(locale(language), { maximumFractionDigits: 1, signDisplay: "always" }).format(view.change)} %`;
   const cards = [
     {
-      label: t.energyNow,
-      value: view.watts === null ? "—" : `${number(view.watts, 0)} W`,
-      detail: t.plugPower,
-    },
-    {
       label: t.energyPeriodTotals[period],
       value: view.kwh === null ? "—" : energy(view.kwh),
       detail: view.cost === null ? null : money(view.cost),
@@ -132,14 +161,11 @@ function EnergyContent({
   ];
   return (
     <>
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <section className="grid grid-cols-2 gap-3">
         {cards.map((card, index) => (
-          <Tray
-            key={card.label}
-            className={index === 2 ? "col-span-2 sm:col-span-1" : undefined}
-          >
+          <Tray key={card.label}>
             <div
-              className={`tray-card flex min-w-0 flex-1 flex-col gap-2 p-4 ${index === 2 ? "text-muted-foreground" : ""}`}
+              className={`tray-card flex min-w-0 flex-1 flex-col gap-2 p-4 ${index === 1 ? "text-muted-foreground" : ""}`}
             >
               <h2 className="text-muted-foreground">{card.label}</h2>
               <p
