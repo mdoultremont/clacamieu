@@ -19,6 +19,7 @@ import {
   type EnergyPrefs,
   type EnergyView,
 } from "../energy-view";
+import { navigate } from "../navigation";
 import { messages, numberFormatter } from "../i18n";
 import type { DashboardConfig, HassLike } from "../types";
 import { useCycles } from "../use-cycles";
@@ -141,7 +142,22 @@ export function Energy({
                   className="h-auto min-h-11 whitespace-normal"
                   asChild
                 >
-                  <a href="/config/energy">{t.energySettings}</a>
+                  <a
+                    href="/config/energy"
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey
+                      )
+                        return;
+                      event.preventDefault();
+                      navigate("/config/energy");
+                    }}
+                  >
+                    {t.energySettings}
+                  </a>
                 </Button>
               </div>
             </Tray>

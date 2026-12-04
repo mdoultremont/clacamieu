@@ -54,7 +54,7 @@ it.each<[MarkDetail, boolean]>([
   "tints the low battery in every presentation (%s)",
   async (detail, tinted) => {
     await render(<RoomMarks room={room} language="en" detail={detail} />);
-    expect(battery().textContent).toBe(detail === "full" ? "5 %" : "");
+    expect(battery().textContent).toBe("5 %");
     expect(battery().className.includes("text-destructive")).toBe(tinted);
   },
 );

@@ -113,6 +113,7 @@ describe("Plus climate pages", () => {
     ).toBe("More");
     await act(async () => {
       panel.hass = { ...hass, states: {} };
+      await new Promise(requestAnimationFrame);
       panel.route = { prefix: "/clacamieu", path: "/plus" };
     });
     expect(
@@ -152,6 +153,7 @@ describe("Plus climate pages", () => {
         ],
       });
       panel.hass = { ...hass };
+      await new Promise(requestAnimationFrame);
     });
     expect(panel.shadowRoot!.textContent).toContain("Sunny");
     expect(subscribeMessage).toHaveBeenCalledTimes(1);

@@ -447,6 +447,9 @@ a {
 
 /* The floor plan diorama keeps its plaster and oak in both themes; the dark
    theme lowers the room light instead of repainting the materials. */
+.plan-room-dot {
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.95), 0 0 0 3px rgb(0 0 0 / 0.55);
+}
 .plan-scene {
   --plan-backdrop: radial-gradient(circle at 50% 42%, #fcfaf7 0%, #efeae2 100%);
   --plan-wall-light: #ede6dc;

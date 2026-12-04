@@ -1,5 +1,5 @@
 import { numeric } from "./home-view";
-import { locale } from "./i18n";
+import { numberFormatter } from "./i18n";
 import type { ClimateLabel } from "./room-view";
 
 /** One point from `history/history_during_period` with `minimal_response`. */
@@ -44,7 +44,7 @@ export function climateTrend(
         : change > 0
           ? "up"
           : "down",
-    delta: new Intl.NumberFormat(locale(language), {
+    delta: numberFormatter(language, {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
       signDisplay: "exceptZero",

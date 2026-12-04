@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import { useEffect, useRef, useState } from "react";
 import { energyRange, energyTimeZone } from "./energy-range";
 import type { EnergyStatistics } from "./energy-view";
@@ -15,7 +16,6 @@ export function useEnergyToday(
   const [today, setToday] = useState<Record<string, number | null> | null>(
     null,
   );
-  const [revision, setRevision] = useState(0);
   const latestHass = useRef(hass);
   latestHass.current = hass;
   const timeZone = energyTimeZone(hass);
@@ -23,49 +23,49 @@ export function useEnergyToday(
   useEffect(() => {
     const ids = key ? key.split(",") : [];
     if (!ids.length) return;
-    let active = true;
-    const now = new Date();
-    latestHass.current
-      .callWS<EnergyStatistics>({
-        type: "recorder/statistics_during_period",
-        statistic_ids: ids,
-        start_time: new Date(
-          energyRange("day", now, timeZone).start,
-        ).toISOString(),
-        end_time: now.toISOString(),
-        period: "5minute",
-        types: ["change"],
-        units: { energy: "kWh" },
-      })
-      .then((statistics) => {
-        if (!active) return;
-        setToday(
-          Object.fromEntries(
-            ids.map((id) => {
-              const changes = (statistics[id] ?? []).flatMap((point) =>
-                point.change === null ? [] : [point.change],
-              );
-              return [
-                id,
-                changes.length
-                  ? changes.reduce((total, change) => total + change)
-                  : null,
-              ];
-            }),
-          ),
-        );
-      })
-      .catch(() => {
-        if (active) setToday(null);
-      });
-    const timer = window.setTimeout(
-      () => setRevision((value) => value + 1),
-      300_000,
-    );
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
+    let generation = 0;
+    const load = () => {
+      const requestId = ++generation;
+      const now = new Date();
+      latestHass.current
+        .callWS<EnergyStatistics>({
+          type: "recorder/statistics_during_period",
+          statistic_ids: ids,
+          start_time: new Date(
+            energyRange("day", now, timeZone).start,
+          ).toISOString(),
+          end_time: now.toISOString(),
+          period: "5minute",
+          types: ["change"],
+          units: { energy: "kWh" },
+        })
+        .then((statistics) => {
+          if (requestId !== generation) return;
+          setToday(
+            Object.fromEntries(
+              ids.map((id) => {
+                const changes = (statistics[id] ?? []).flatMap((point) =>
+                  point.change === null ? [] : [point.change],
+                );
+                return [
+                  id,
+                  changes.length
+                    ? changes.reduce((total, change) => total + change)
+                    : null,
+                ];
+              }),
+            ),
+          );
+        })
+        .catch(() => {
+          if (requestId === generation) setToday(null);
+        });
     };
-  }, [hass.callWS, key, timeZone, revision]);
+    const stop = pollWhileVisible(load, 300_000);
+    return () => {
+      generation++;
+      stop();
+    };
+  }, [hass.callWS, key, timeZone]);
   return today;
 }

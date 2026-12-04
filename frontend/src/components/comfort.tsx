@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from "react";
+import type { DashboardConfig, HassLike } from "../types";
+import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import {
+  buildComfortView,
   formatClimate,
   sortComfortRooms,
   type ComfortFilter,
@@ -12,6 +14,17 @@ import { Meter, co2Scale, humidityScale } from "./air-meter";
 import { RouteLink } from "./route-link";
 import { BackLink } from "./back-link";
 import { Segmented, SegmentedItem } from "./ui/segmented";
+
+export function ComfortScreen({
+  hass,
+  config,
+}: {
+  hass: HassLike;
+  config: DashboardConfig;
+}) {
+  const view = useMemo(() => buildComfortView(hass, config), [hass, config]);
+  return <Comfort view={view} language={hass.language} />;
+}
 
 export function Comfort({
   view,

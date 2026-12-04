@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import {
   lazy,
   Suspense,
@@ -13,12 +14,12 @@ import { createKeyedQueue } from "./action-queue";
 import { Home } from "./components/home";
 import { ErrorBoundary } from "./components/error-boundary";
 import { buildSecurityView } from "./security-view";
-import { buildVacuumView, type ServiceCatalog } from "./vacuum-view";
-import { Rooms } from "./components/rooms";
+import { homeVacuumSummary } from "./home-vacuum-summary";
+import type { ServiceCatalog } from "./vacuum-view";
+
 import { RouteLink } from "./components/route-link";
 import { Tray } from "./components/tray";
 import { Button } from "./components/ui/button";
-import { buildRoomView } from "./room-view";
 import { buildRoomCards } from "./room-card";
 import {
   keepOriginThroughDialog,
@@ -26,7 +27,6 @@ import {
   parseRoute,
   routePath,
 } from "./navigation";
-import { buildComfortView } from "./comfort-view";
 import { parseDashboardConfig } from "./dashboard-config";
 import { pruneMissingFloorplanAreas } from "./floorplan-limits";
 import { buildHomeView } from "./home-view";
@@ -36,7 +36,12 @@ import type { ClacamieuPanel, PanelStore } from "./panel";
 import type { DashboardConfig, ServiceAction } from "./types";
 
 const loadRoom = () =>
-  import("./components/room").then((module) => ({ default: module.Room }));
+  import("./components/room").then((module) => ({
+    default: module.RoomScreen,
+  }));
+const Rooms = lazy(() =>
+  import("./components/rooms").then((module) => ({ default: module.Rooms })),
+);
 const Room = lazy(loadRoom);
 
 const loadSecurity = () =>
@@ -75,7 +80,7 @@ const Vacuum = lazy(() =>
 
 const Comfort = lazy(() =>
   import("./components/comfort").then((module) => ({
-    default: module.Comfort,
+    default: module.ComfortScreen,
   })),
 );
 
@@ -245,8 +250,7 @@ export function App({
     };
   }, [hass?.callWS]);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(timer);
+    return pollWhileVisible(() => setNow(new Date()), 60_000, false);
   }, []);
   async function fetchConfig(): Promise<DashboardConfig> {
     const source = hassRef.current;
@@ -295,10 +299,6 @@ export function App({
   }
   const screen = route.screen;
   const areaId = route.screen === "room" ? route.areaId : null;
-  const room = useMemo(
-    () => (hass && areaId ? buildRoomView(hass, config, areaId) : null),
-    [hass, areaId, config],
-  );
   const lighting = useMemo(
     () =>
       hass && areaId ? buildRoomLighting(hass, areaId, controllers) : null,
@@ -320,10 +320,10 @@ export function App({
   );
   const vacuum = useMemo(
     () =>
-      hass && screen === "home"
-        ? buildVacuumView(hass, config, { services, now })
+      hass && home?.cards.some((card) => card.type === "vacuum")
+        ? homeVacuumSummary(hass, config)
         : null,
-    [hass, screen, config, services, now],
+    [hass, home, config],
   );
   const cards = useMemo(
     () =>
@@ -331,13 +331,6 @@ export function App({
         ? buildRoomCards(hass, config, controllers)
         : null,
     [hass, screen, config, controllers],
-  );
-  const comfort = useMemo(
-    () =>
-      hass && (screen === "comfort" || screen === "more")
-        ? buildComfortView(hass, config)
-        : null,
-    [hass, screen, config],
   );
   if (!hass)
     return (
@@ -443,7 +436,6 @@ export function App({
                   setStaleDraft(true);
                 throw reason;
               }
-              leaveConfiguration();
               setError(null);
             }}
           />
@@ -516,7 +508,7 @@ export function App({
                           : undefined
                       }
                     />
-                  ) : route.screen === "room" && !room ? (
+                  ) : route.screen === "room" && !hass.areas[route.areaId] ? (
                     <Tray>
                       <div className="tray-card flex flex-col items-center gap-3 px-6 py-10 text-center">
                         <h1 className="text-base font-semibold tracking-tight">
@@ -542,7 +534,8 @@ export function App({
                   ) : route.screen === "room" ? (
                     <Room
                       key={route.areaId}
-                      view={room!}
+                      areaId={route.areaId}
+                      config={config}
                       hass={hass}
                       now={now}
                       onMoreInfo={openMoreInfo}
@@ -593,13 +586,9 @@ export function App({
                   ) : route.screen === "system" ? (
                     <System hass={hass} now={now} onMoreInfo={openMoreInfo} />
                   ) : route.screen === "comfort" ? (
-                    <Comfort view={comfort!} language={hass.language} />
+                    <Comfort hass={hass} config={config} />
                   ) : route.screen === "garden" ? (
-                    <Garden
-                      hass={hass}
-                      onAction={runAction}
-                      isBusy={isBusy}
-                    />
+                    <Garden hass={hass} onAction={runAction} isBusy={isBusy} />
                   ) : route.screen === "floorplan" ? (
                     <Floorplan
                       hass={hass}
@@ -619,7 +608,6 @@ export function App({
                       hass={hass}
                       config={config}
                       panel={panel}
-                      comfort={comfort!}
                       onConfigure={
                         configLoaded || configError
                           ? openConfiguration

@@ -1,5 +1,5 @@
 import type { SensorRow } from "./components/sensor-rows";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
 
 const alarmModes = [
@@ -231,7 +231,7 @@ export function elapsed(changed: number, now: Date, language: string): string {
         : seconds >= 60
           ? ["minute", 60]
           : ["second", 1];
-  return new Intl.NumberFormat(language, {
+  return numberFormatter(language, {
     style: "unit",
     unit,
     unitDisplay: "short",

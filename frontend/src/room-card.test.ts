@@ -72,10 +72,41 @@ describe("room footer", () => {
       ),
     ).toEqual(["humidity:40 %", "co2:1,480 ppm!"]);
   });
+  it("omits a plug reading only when both power and daily energy are zero", () => {
+    const card = room({
+      plugs: [
+        {
+          id: "a",
+          name: "Plug",
+          watts: 0,
+          powerId: "sensor.power",
+          energyId: "sensor.energy",
+        },
+      ],
+    });
+    expect(
+      footer(card, { "sensor.energy": 0 }).some((item) =>
+        item.startsWith("power:"),
+      ),
+    ).toBe(false);
+    expect(footer(card, { "sensor.energy": 1 })).toContain(
+      "power:0 W · 1.0 kWh",
+    );
+  });
   it("shows plug power at low draw and before energy loads", () => {
     expect(
       footer(
-        room({ plugs: [{ id: "a", name: "A", watts: 0, powerId: "sensor.a_power", energyId: "x" }] }),
+        room({
+          plugs: [
+            {
+              id: "a",
+              name: "A",
+              watts: 0,
+              powerId: "sensor.a_power",
+              energyId: "x",
+            },
+          ],
+        }),
       ),
     ).toEqual(["power:0 W"]);
   });

@@ -1,6 +1,6 @@
 import type { HistoryPoint } from "./climate-trend";
 import { numeric, plugReadings } from "./home-view";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import { displayOptions } from "./room-display";
 import { entityArea } from "./room-sensors";
 import type { DashboardConfig, HassLike, PlugReading } from "./types";
@@ -308,7 +308,7 @@ export function cycleAppliances(
 }
 
 function number(value: number, digits: number, language: string) {
-  return new Intl.NumberFormat(locale(language), {
+  return numberFormatter(language, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(value);

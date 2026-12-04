@@ -16,7 +16,7 @@ import type { SecurityView } from "../security-view";
 import { buildPlugPowerView } from "../plug-power-view";
 import type { HassLike, HomeData, Tone } from "../types";
 import { useEnergyToday } from "../use-energy-today";
-import type { VacuumView } from "../vacuum-view";
+import type { homeVacuumSummary } from "../home-vacuum-summary";
 import { RouteLink } from "./route-link";
 import { Tray } from "./tray";
 
@@ -146,7 +146,7 @@ export function VacuumCard({
   language,
 }: {
   summary: NonNullable<HomeData["vacuum"]>;
-  vacuum: VacuumView | null;
+  vacuum: ReturnType<typeof homeVacuumSummary>;
   language: string;
 }) {
   const t = messages(language);

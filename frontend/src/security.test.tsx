@@ -108,6 +108,7 @@ describe("security controls", () => {
     };
     sensor("binary_sensor.bedroom_right", "Bedroom right-hand window", "on");
     sensor("binary_sensor.office", "Office window", "off");
+    sensor("binary_sensor.garage", "Garage door", "unavailable");
     await mount(hass);
     const sections = [...container.querySelectorAll("section")];
     const attention = container.querySelector("[data-attention]")!;
@@ -118,6 +119,12 @@ describe("security controls", () => {
     expect(attention.querySelector("h2")?.textContent).toBe("Needs attention");
     expect(attention.textContent).toContain("Bedroom right-hand window");
     expect(attention.textContent).not.toContain("Office window");
+    expect(attention.querySelector("summary")?.textContent).toBe(
+      "1 unavailable",
+    );
+    expect(attention.querySelector("details")?.textContent).toContain(
+      "Garage door",
+    );
     const name = [...attention.querySelectorAll("span")].find(
       (span) => span.textContent === "Bedroom right-hand window",
     )!;
@@ -306,9 +313,15 @@ describe("security controls", () => {
     await act(async () => image.dispatchEvent(new Event("error")));
     expect(container.querySelector("img")).toBeNull();
     expect(container.textContent).toContain("Unavailable");
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Entry camera"]')!.click());
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Entry camera"]')!
+        .click(),
+    );
     expect(onMoreInfo).toHaveBeenCalledOnce();
     await act(async () => vi.advanceTimersByTime(10_000));
+    expect(container.querySelector("img")).toBeNull();
+    await act(async () => vi.advanceTimersByTime(20_000));
     image = container.querySelector("img")!;
     expect(image).not.toBeNull();
   });

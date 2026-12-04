@@ -78,6 +78,19 @@ it("offers both Maison routes and hides the vacuum page when no vacuum exists", 
     absent.shadow.querySelector('a[href="/clacamieu/plus/aspirateur"]'),
   ).toBeNull();
 });
+it("starts a docked vacuum from its status card", async () => {
+  const { shadow, hass } = await mount("/plus/aspirateur");
+  const quick = shadow.querySelector<HTMLButtonElement>(
+    '.tray-card button[aria-label="Clean everything"]',
+  )!;
+  await act(async () => quick.click());
+  expect(hass.callService).toHaveBeenCalledWith(
+    "vacuum",
+    "start",
+    {},
+    { entity_id: "vacuum.example" },
+  );
+});
 it("cleans the chosen rooms through the shared action path and shows its inline error", async () => {
   const { shadow, hass } = await mount("/plus/aspirateur");
   expect(
@@ -138,6 +151,7 @@ it("dispatches more-info from system entity rows", async () => {
         },
       },
     };
+    await new Promise(requestAnimationFrame);
   });
   await act(async () => {
     (shadow.querySelector("section button") as HTMLButtonElement).click();
@@ -177,6 +191,7 @@ it("refreshes the visible map every ten seconds and cleans up on leaving", async
       },
     };
   });
+  await act(async () => vi.advanceTimersToNextFrame());
   await act(async () => {
     visibility([{ isIntersecting: true }]);
   });
@@ -244,6 +259,7 @@ async function mountReorderable(confirms: boolean) {
             : { value: {} },
       ),
     };
+    await new Promise(requestAnimationFrame);
   });
   const button = (text: string) =>
     [...shadow.querySelectorAll("button")].find((element) =>

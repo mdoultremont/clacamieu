@@ -150,14 +150,18 @@ export function RoomMarks({
         <Mark
           icon={WifiOff}
           label={t.devicesOffline(room.offline)}
-          text={detail === "icons" ? null : String(room.offline)}
+          text={detail === "full" ? String(room.offline) : null}
         />
       )}
       {room.battery && (
         <Mark
           icon={BatteryLow}
           label={t.lowBattery(room.battery.value)}
-          text={detail === "full" ? room.battery.value : null}
+          text={
+            detail !== "icons" || room.battery.level <= 10
+              ? room.battery.value
+              : null
+          }
           className={
             room.battery.level <= 10 || detail !== "full"
               ? "text-destructive"
@@ -227,7 +231,7 @@ export function fitFooterItems(
   return kept.sort((a, b) => a - b);
 }
 
-/** The marks from widest to narrowest: all text, no battery level, icons only. */
+/** The marks from widest to narrowest: all text, no offline count, then icons with critical battery levels. */
 export const markDetails = ["full", "count", "icons"] as const;
 export type MarkDetail = (typeof markDetails)[number];
 

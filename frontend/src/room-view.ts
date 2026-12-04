@@ -1,7 +1,7 @@
 import { formatClimate, roomPerception } from "./comfort-view";
 import { numeric, plugReadings } from "./home-view";
 import { cycleTracker, type CycleTracker } from "./cycle-view";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import { displayOptions, type EntityDisplay } from "./room-display";
 import { buildRoomHeaters, type RoomHeater } from "./room-heating";
 import { airLevel } from "./room-lighting";
@@ -190,7 +190,7 @@ export function buildRoomView(
           label,
           entityId: entity.entity_id,
           raw: value,
-          value: new Intl.NumberFormat(language, {
+          value: numberFormatter(language, {
             minimumFractionDigits: label === "temperature" ? 1 : 0,
             maximumFractionDigits: label === "temperature" ? 1 : 0,
           }).format(value),

@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HistoryPoint } from "./climate-trend";
 import {
@@ -101,11 +102,10 @@ export function useCycles(
           // a running appliance idle.
           () => {},
         );
-    load();
-    const timer = setInterval(load, refreshMs);
+    const stop = pollWhileVisible(load, refreshMs);
     return () => {
       active = false;
-      clearInterval(timer);
+      stop();
     };
   }, [key]);
   const liveKey = powerIds
@@ -178,11 +178,10 @@ export function useCycleDismissals(hass: HassLike) {
           (result) => active && setDismissed(parseCycleDismissals(result)),
           () => {},
         );
-    load();
-    const timer = setInterval(load, refreshMs);
+    const stop = pollWhileVisible(load, refreshMs);
     return () => {
       active = false;
-      clearInterval(timer);
+      stop();
     };
   }, [hass.callWS]);
   const dismiss = useCallback((entityId: string, endedAt: number) => {

@@ -19,7 +19,7 @@ import {
   type CorePreferences,
 } from "../preferences";
 import type { DashboardConfig, HassLike, PanelInfo } from "../types";
-import { buildVacuumView } from "../vacuum-view";
+import { selectedVacuum } from "../vacuum-summary-data";
 import { RouteLink } from "./route-link";
 import { ItemSection } from "./item-section";
 import {
@@ -31,7 +31,7 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "./ui/item";
-import type { ComfortView } from "../comfort-view";
+import { buildComfortView, type ComfortView } from "../comfort-view";
 import { buildGardenView, type GardenView } from "../garden-view";
 import { Skeleton } from "./ui/skeleton";
 import { Switch } from "./ui/switch";
@@ -42,9 +42,15 @@ type PreferenceState =
   | { status: "ready" | "saving"; value: CorePreferences };
 
 /** More with the garden summary built here, off the Home bundle. */
-export function MoreScreen(props: Omit<Parameters<typeof More>[0], "garden">) {
+export function MoreScreen(
+  props: Omit<Parameters<typeof More>[0], "garden" | "comfort">,
+) {
   const garden = useMemo(() => buildGardenView(props.hass), [props.hass]);
-  return <More {...props} garden={garden} />;
+  const comfort = useMemo(
+    () => buildComfortView(props.hass, props.config),
+    [props.hass, props.config],
+  );
+  return <More {...props} comfort={comfort} garden={garden} />;
 }
 
 export function More({
@@ -101,7 +107,7 @@ export function More({
   const dashboards = Object.values(hass.panels).filter(
     (entry) => entry.component_name === "lovelace",
   );
-  const vacuum = buildVacuumView(hass, config);
+  const vacuum = selectedVacuum(hass, config);
   const maisonPages = [
     ...(comfort.rooms.some(
       (room) =>
@@ -123,7 +129,10 @@ export function More({
       ? [
           {
             screen: "vacuum" as const,
-            title: vacuum.name,
+            title:
+              vacuum.attributes.friendly_name ??
+              hass.entities[vacuum.entity_id]?.name ??
+              t.vacuumLabel,
             summary: t.vacuumSummary,
             icon: Bot,
           },

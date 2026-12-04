@@ -54,6 +54,7 @@ export const en = {
   floorplanCreate: "Create floor plan",
   floorplanEdit: "Edit floor plan",
   floorplanSave: "Save",
+  configDiscardDescription: "Leaving now will discard your configuration changes.",
   floorplanDiscardTitle: "Discard your changes?",
   floorplanDiscardDescription:
     "The floor plan has changes that are not saved. Leaving now loses them.",
@@ -689,6 +690,7 @@ export const fr: Messages = {
   floorplanCreate: "Créer le plan",
   floorplanEdit: "Modifier le plan",
   floorplanSave: "Enregistrer",
+  configDiscardDescription: "Si vous quittez maintenant, vos modifications de configuration seront perdues.",
   floorplanDiscardTitle: "Abandonner vos modifications ?",
   floorplanDiscardDescription:
     "Le plan contient des modifications non enregistrées. Elles seront perdues si vous quittez maintenant.",

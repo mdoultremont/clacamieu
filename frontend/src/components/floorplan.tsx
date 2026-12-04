@@ -377,7 +377,7 @@ function FloorCanvas({
             .map(({ room, size, x, y }) => ({
               id: room.id,
               x: x * screen.width,
-              y: y * screen.height + margin,
+              y: y * screen.height + margin - (compact && room === selected ? size.height / 2 + 8 : 0),
               ...size,
             })),
           { width: screen.width, height: screen.height + margin * 2 },
@@ -557,6 +557,7 @@ function FloorCanvas({
                   const floorX = (endX / unitX + endY / unitY) / 2;
                   const floorY = (endY / unitY - endX / unitX) / 2;
                   if (
+                    !(compact && room === selected) &&
                     floorX >= room.x &&
                     floorX <= room.x + room.width &&
                     floorY >= room.y &&
@@ -597,7 +598,7 @@ function FloorCanvas({
                       aria-hidden
                       data-room-dot={room.id}
                       className={cn(
-                        "pointer-events-none absolute size-2 rounded-full ring-2 ring-card/80",
+                        "pointer-events-none absolute size-2 rounded-full plan-room-dot",
                         roomDotTone(room, layer),
                       )}
                       style={{

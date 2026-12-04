@@ -1,6 +1,15 @@
+import {
+  vacuumContext,
+  vacuumReadings,
+  orderedRooms,
+  consumables,
+  station,
+  normalize,
+  humanize,
+} from "./vacuum-summary-data";
 import type { HistoryPoint } from "./climate-trend";
 import { numeric } from "./home-view";
-import { en, locale, messages, translatedState, numberFormat } from "./i18n";
+import { en, messages, translatedState } from "./i18n";
 import {
   vacuumSections,
   type DashboardConfig,
@@ -62,40 +71,6 @@ const featureBits: Record<VacuumService, number> = {
   return_to_base: 16,
   locate: 512,
 };
-
-type PartKey = keyof typeof en.vacuumParts;
-
-// Dreame names each consumable by the key its maintenance sensor lists and
-// its reset button uses; some percentage sensors add a qualifier to that key.
-// Most parts wear with cleaning time, which Home Assistant may display in days;
-// the rest expire with calendar time.
-const parts: [PartKey, string, "use" | "calendar"][] = [
-  ["main_brush", "main_brush", "use"],
-  ["side_brush", "side_brush", "use"],
-  ["filter", "filter", "use"],
-  ["tank_filter", "tank_filter", "use"],
-  ["sensor", "sensor_dirty", "use"],
-  ["mop_pad", "mop_pad", "use"],
-  ["silver_ion", "silver_ion", "calendar"],
-  ["detergent", "detergent", "calendar"],
-  ["squeegee", "squeegee", "use"],
-  ["onboard_dirty_water_tank", "onboard_dirty_water_tank", "use"],
-  ["dirty_water_channel", "dirty_water_channel_dirty", "use"],
-  ["deodorizer", "deodorizer", "calendar"],
-  ["wheel", "wheel_dirty", "use"],
-  ["scale_inhibitor", "scale_inhibitor", "calendar"],
-  ["fluffing_roller", "fluffing_roller_dirty", "use"],
-  ["roller_mop_filter", "roller_mop_filter_dirty", "use"],
-  ["water_outlet_filter", "water_outlet_filter_dirty", "use"],
-  ["washboard_cleaning", "washboard_cleaning", "calendar"],
-];
-
-const stationParts = [
-  ["dust_bag_status", "dust_bag"],
-  ["clean_water_tank_status", "clean_water"],
-  ["dirty_water_tank_status", "dirty_water"],
-  ["detergent_status", "detergent"],
-] as const;
 
 /** Days of vacuum and current-room history behind each room's last cleaning. */
 export const roomHistoryDays = 10;
@@ -202,38 +177,9 @@ export function buildVacuumView(
     now = new Date(),
   }: { services?: ServiceCatalog; now?: Date } = {},
 ): VacuumView | null {
-  const configured = config.home_cards?.find(
-    (card) => card.type === "vacuum" && !card.hidden,
-  );
-  const vacuum =
-    configured && "entity_id" in configured
-      ? hass.states[configured.entity_id]
-      : Object.values(hass.states).find(
-          (entity) =>
-            entity.entity_id.startsWith("vacuum.") &&
-            !hass.entities[entity.entity_id]?.hidden,
-        );
-  if (!vacuum) return null;
-  const t = messages(hass.language);
-  const number = numberFormat(hass.language, 0, 1);
-  const deviceId = hass.entities[vacuum.entity_id]?.device_id;
-  const siblings = deviceId
-    ? Object.values(hass.states).filter(
-        (entity) =>
-          hass.entities[entity.entity_id]?.device_id === deviceId &&
-          !hass.entities[entity.entity_id]?.hidden,
-      )
-    : [];
-  // A longer match adds a qualifier, such as total_cleaning_time or room_1_cleaning_mode.
-  const sibling = (domain: string, key: string) =>
-    siblings
-      .filter(
-        (entity) =>
-          entity.entity_id.startsWith(`${domain}.`) &&
-          entity.entity_id.endsWith(`_${key}`),
-      )
-      .sort((a, b) => a.entity_id.length - b.entity_id.length)[0];
-  const sensor = (key: string) => sibling("sensor", key);
+  const context = vacuumContext(hass, config);
+  if (!context) return null;
+  const { vacuum, siblings, sibling, sensor, number, t } = context;
   const reading = (entity: HassEntity | undefined) => {
     const n = numeric(entity?.state);
     return n === null
@@ -277,19 +223,12 @@ export function buildVacuumView(
       attributes.battery_level ??
       sensor("battery_level")?.state,
   );
-  const roomSensor = sensor("current_room");
-  const currentRoom =
-    roomSensor && !["unknown", "unavailable"].includes(roomSensor.state)
-      ? roomSensor.state
-      : typeof attributes.current_room === "string"
-        ? attributes.current_room
-        : (mapRooms.find(({ id }) => id === attributes.current_segment)?.name ??
-          null);
-  const progress = numeric(sensor("cleaning_progress")?.state);
-  const lastCleanedAt = lastCleaned(
-    sensor("cleaning_history")?.state,
-    hass.language,
-  );
+  const {
+    roomSensor,
+    currentRoom,
+    progress,
+    lastCleaned: lastCleanedAt,
+  } = vacuumReadings(context, hass.language, mapRooms);
   const batteryText =
     battery !== null && battery >= 0 && battery <= 100
       ? t.battery(number.format(battery))
@@ -647,42 +586,6 @@ function stints(points: HistoryPoint[], now: number): Stint[] {
   }));
 }
 
-function orderedRooms(attributes: HassEntity["attributes"]): VacuumRoom[] {
-  const raw: unknown = attributes.rooms;
-  const list: unknown =
-    raw &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    typeof attributes.selected_map === "string"
-      ? (raw as Record<string, unknown>)[attributes.selected_map]
-      : raw;
-  const rooms = Array.isArray(list)
-    ? list.flatMap((room: unknown) => {
-        if (!room || typeof room !== "object") return [];
-        const { id, name, icon } = room as Record<string, unknown>;
-        return typeof id === "number" &&
-          Number.isInteger(id) &&
-          id > 0 &&
-          typeof name === "string"
-          ? [{ id, name, icon: typeof icon === "string" ? icon : null }]
-          : [];
-      })
-    : [];
-  const sequence: unknown[] = Array.isArray(attributes.cleaning_sequence)
-    ? attributes.cleaning_sequence
-    : [];
-  const position = (id: number) => {
-    const index = sequence.indexOf(id);
-    return index < 0 ? sequence.length : index;
-  };
-  return rooms
-    .map((room, index) => ({ room, index }))
-    .sort(
-      (a, b) => position(a.room.id) - position(b.room.id) || a.index - b.index,
-    )
-    .map(({ room }, index) => ({ ...room, sequence: index + 1 }));
-}
-
 function taskRooms(
   rooms: VacuumRoom[],
   attributes: HassEntity["attributes"],
@@ -760,6 +663,54 @@ function shortcutSummary(
     : null;
 }
 
+function statistics(
+  sensor: (key: string) => HassEntity | undefined,
+  t: ReturnType<typeof messages>,
+  number: Intl.NumberFormat,
+): VacuumView["statistics"] {
+  const rows: [
+    string,
+    string,
+    (entity: HassEntity, value: number) => string | null,
+  ][] = [
+    [
+      "total_cleaned_area",
+      t.cleanedAreaTotal,
+      (entity, value) =>
+        `${number.format(value)}${entity.attributes.unit_of_measurement ? ` ${entity.attributes.unit_of_measurement}` : ""}`,
+    ],
+    ["cleaning_count", t.cleaningCount, (_, value) => number.format(value)],
+    [
+      "total_cleaning_time",
+      t.cleaningTimeTotal,
+      (entity, value) => {
+        const unit = entity.attributes.unit_of_measurement;
+        const minutes = Math.round(
+          unit === "h" ? value * 60 : unit === "min" ? value : Number.NaN,
+        );
+        return Number.isFinite(minutes)
+          ? `${number.format(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, "0")}`
+          : null;
+      },
+    ],
+  ];
+  return rows.flatMap(([key, name, format]) => {
+    const entity = sensor(key);
+    const value = numeric(entity?.state);
+    const text = entity && value !== null ? format(entity, value) : null;
+    return entity && text ? [{ id: entity.entity_id, name, value: text }] : [];
+  });
+}
+
+/** The vacuum page's sections: the saved order, then any it lacks. */
+export function vacuumSectionOrder(
+  config: VacuumConfig | null | undefined,
+): VacuumSection[] {
+  return [...new Set([...(config?.sections ?? []), ...vacuumSections])];
+}
+
+type PartKey = keyof typeof en.vacuumParts;
+
 function maintenance(
   siblings: HassEntity[],
   sensor: (key: string) => HassEntity | undefined,
@@ -768,51 +719,32 @@ function maintenance(
   number: Intl.NumberFormat,
 ): VacuumView["maintenance"] {
   const states = new Map(siblings.map((entity) => [entity.entity_id, entity]));
-  const flags: unknown = siblings.find(
-    (entity) =>
-      entity.entity_id.startsWith("binary_sensor.") &&
-      entity.entity_id.endsWith("_maintenance"),
-  )?.attributes.items;
   const days = new Map<PartKey, number>();
   const usage = cleaningHoursPerDay(sensor, now);
-  const items = siblings.flatMap((entity): MaintenanceItem[] => {
-    const percent = numeric(entity.state);
-    const part = parts
-      .filter(([, key]) => entity.entity_id.endsWith(`_${key}_left`))
-      .sort((a, b) => b[1].length - a[1].length)[0];
-    if (
-      !part ||
-      !entity.entity_id.startsWith("sensor.") ||
-      entity.attributes.unit_of_measurement !== "%" ||
-      percent === null ||
-      percent < 0 ||
-      percent > 100
-    )
-      return [];
-    const [item, key, clock] = part;
-    const prefix = entity.entity_id.slice(
-      "sensor.".length,
-      -`_${key}_left`.length,
-    );
-    const time = states.get(`sensor.${prefix}_${key}_time_left`);
-    const left = numeric(time?.state);
-    const unit = time?.attributes.unit_of_measurement;
-    const hours =
-      left === null
-        ? null
-        : unit === "h"
-          ? left
-          : unit === "d"
-            ? left * 24
-            : unit === "min"
-              ? left / 60
-              : null;
-    if (hours !== null && clock === "calendar") days.set(item, hours / 24);
-    else if (hours !== null && usage) days.set(item, hours / usage);
-    const reset = states.get(`button.${prefix}_reset_${item}`);
-    const name = t.vacuumParts[item];
-    return [
-      {
+  const items = consumables(siblings).map(
+    ({ entity, item, key, clock, percent, flagged }): MaintenanceItem => {
+      const prefix = entity.entity_id.slice(
+        "sensor.".length,
+        -`_${key}_left`.length,
+      );
+      const time = states.get(`sensor.${prefix}_${key}_time_left`);
+      const left = numeric(time?.state);
+      const unit = time?.attributes.unit_of_measurement;
+      const hours =
+        left === null
+          ? null
+          : unit === "h"
+            ? left
+            : unit === "d"
+              ? left * 24
+              : unit === "min"
+                ? left / 60
+                : null;
+      if (hours !== null && clock === "calendar") days.set(item, hours / 24);
+      else if (hours !== null && usage) days.set(item, hours / usage);
+      const reset = states.get(`button.${prefix}_reset_${item}`);
+      const name = t.vacuumParts[item];
+      return {
         id: entity.entity_id,
         name,
         percent,
@@ -823,7 +755,7 @@ function maintenance(
             : clock === "calendar"
               ? t.daysLeft(Math.round(hours / 24))
               : t.usageLeft(Math.round(hours)),
-        flagged: Array.isArray(flags) ? flags.includes(item) : percent < 10,
+        flagged,
         reset:
           reset && reset.state !== "unavailable"
             ? {
@@ -833,10 +765,9 @@ function maintenance(
                 label: t.maintenanceDoneFor(name),
               }
             : null,
-      },
-    ];
-  });
-  items.sort((a, b) => a.percent - b.percent);
+      };
+    },
+  );
   const flagged = items.filter((item) => item.flagged).length;
   const soonest = [...days].sort((a, b) => a[1] - b[1])[0];
   return {
@@ -883,119 +814,4 @@ function nextMaintenance(
         ? [Math.round(rounded / 7), "week" as const]
         : [Math.round(rounded / 30.44), "month" as const];
   return t.nextMaintenance(name.toLocaleLowerCase(), count, unit);
-}
-
-function station(
-  attributes: HassEntity["attributes"],
-  t: ReturnType<typeof messages>,
-): VacuumView["station"] {
-  const present = stationParts.filter(
-    ([attribute]) => typeof attributes[attribute] === "string",
-  );
-  if (!present.length) return null;
-  const problems = [
-    ...present
-      .filter(
-        ([attribute]) =>
-          !["installed", "disabled", "checking", "unknown"].includes(
-            normalize(attributes[attribute]),
-          ),
-      )
-      .map(([, part]) => t.stationParts[part]),
-    ...(typeof attributes.low_water_warning === "string" &&
-    normalize(attributes.low_water_warning) !== "no_warning"
-      ? [t.stationLowWater]
-      : []),
-  ];
-  const autoEmpty =
-    typeof attributes.auto_empty_mode === "string"
-      ? normalize(attributes.auto_empty_mode)
-      : null;
-  const hotWater =
-    typeof attributes.hot_water_status === "string"
-      ? normalize(attributes.hot_water_status)
-      : null;
-  const info = [
-    autoEmpty &&
-      (t.autoEmptyModes[autoEmpty as keyof typeof t.autoEmptyModes] ??
-        humanize(autoEmpty)),
-    hotWater === "enabled" || hotWater === "disabled"
-      ? t.hotWater[hotWater]
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return {
-    ready: !problems.length,
-    parts: present.map(([, part]) => t.stationParts[part]).join(" · "),
-    alert: problems.length ? problems.join(" · ") : null,
-    info: info || null,
-  };
-}
-
-function statistics(
-  sensor: (key: string) => HassEntity | undefined,
-  t: ReturnType<typeof messages>,
-  number: Intl.NumberFormat,
-): VacuumView["statistics"] {
-  const rows: [
-    string,
-    string,
-    (entity: HassEntity, value: number) => string | null,
-  ][] = [
-    [
-      "total_cleaned_area",
-      t.cleanedAreaTotal,
-      (entity, value) =>
-        `${number.format(value)}${entity.attributes.unit_of_measurement ? ` ${entity.attributes.unit_of_measurement}` : ""}`,
-    ],
-    ["cleaning_count", t.cleaningCount, (_, value) => number.format(value)],
-    [
-      "total_cleaning_time",
-      t.cleaningTimeTotal,
-      (entity, value) => {
-        const unit = entity.attributes.unit_of_measurement;
-        const minutes = Math.round(
-          unit === "h" ? value * 60 : unit === "min" ? value : Number.NaN,
-        );
-        return Number.isFinite(minutes)
-          ? `${number.format(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, "0")}`
-          : null;
-      },
-    ],
-  ];
-  return rows.flatMap(([key, name, format]) => {
-    const entity = sensor(key);
-    const value = numeric(entity?.state);
-    const text = entity && value !== null ? format(entity, value) : null;
-    return entity && text ? [{ id: entity.entity_id, name, value: text }] : [];
-  });
-}
-
-/** Dreame attributes carry display names such as "Not installed". */
-function normalize(value: unknown) {
-  return String(value).trim().toLowerCase().replaceAll(" ", "_");
-}
-
-function humanize(value: string) {
-  const text = value.replaceAll("_", " ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-function lastCleaned(state: string | undefined, language: string) {
-  const time = state ? Date.parse(state) : Number.NaN;
-  return Number.isFinite(time)
-    ? new Intl.DateTimeFormat(locale(language), {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-      }).format(time)
-    : null;
-}
-
-/** The vacuum page's sections: the saved order, then any it lacks. */
-export function vacuumSectionOrder(
-  config: VacuumConfig | null | undefined,
-): VacuumSection[] {
-  return [...new Set([...(config?.sections ?? []), ...vacuumSections])];
 }

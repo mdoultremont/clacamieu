@@ -8,6 +8,7 @@
     "node": "22.x"
   },
   "scripts": {
+    "check:bundle": "node scripts/check-bundle.mjs",
     "dev": "vite --host localhost",
     "build": "vite build",
     "test": "vitest run",

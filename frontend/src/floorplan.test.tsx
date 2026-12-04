@@ -286,7 +286,7 @@ describe("the plan", () => {
     await mount();
     const svg = container.querySelector('svg[role="img"]')!;
     expect(svg.getAttribute("aria-label")).toBe("Ground");
-    expect(svg.getAttribute("viewBox")).toBe("-148.5 -80 431 304");
+    expect(svg.getAttribute("viewBox")).toBe("-118.5 -80 371 304");
     // The living room spans 4 by 3 m from the origin.
     expect(
       svg.querySelector('[data-floor="room-1"]')?.getAttribute("points"),

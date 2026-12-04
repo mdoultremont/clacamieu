@@ -63,6 +63,21 @@ async function mount(hass: HassLike) {
 }
 
 describe("panel lifecycle and screens", () => {
+  it("publishes the first hass snapshot immediately and only the latest in a frame", () => {
+    const panel = document.createElement("clacamieu-panel") as ClacamieuPanel;
+    const frame = vi.fn<Window["requestAnimationFrame"]>().mockReturnValue(7);
+    vi.stubGlobal("requestAnimationFrame", frame);
+    const first = fixture();
+    const latest = { ...first, language: "fr" };
+    panel.hass = first;
+    expect(panel.store.get().hass).toBe(first);
+    panel.hass = { ...first };
+    panel.hass = latest;
+    expect(frame).toHaveBeenCalledTimes(1);
+    expect(panel.store.get().hass).toBe(first);
+    frame.mock.calls[0][0](0);
+    expect(panel.store.get().hass).toBe(latest);
+  });
   it("accepts properties before connection and falls back to all rooms when config fails", async () => {
     const panel = await mount(fixture());
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toContain(
@@ -97,6 +112,9 @@ describe("panel lifecycle and screens", () => {
     });
     const panel = await mount(hass);
     const content = panel.shadowRoot!.querySelector(".page-content")!;
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     expect(content.querySelector("section h2")?.textContent).toBe("Devices");
     expect(content.textContent).toContain("sensor.missing");
     expect(content.textContent).toContain("Unavailable");
@@ -124,6 +142,7 @@ describe("panel lifecycle and screens", () => {
     const root = panel.shadowRoot?.querySelector("#root");
     await act(async () => {
       panel.hass = { ...hass, language: "fr" };
+      await new Promise(requestAnimationFrame);
     });
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toContain(
       "Home",
@@ -294,6 +313,7 @@ describe("panel lifecycle and screens", () => {
     ).toBe("Rooms");
     await act(async () => {
       panel.hass = { ...hass, user: { ...hass.user, is_admin: false } };
+      await new Promise(requestAnimationFrame);
       panel.route = { prefix: "/clacamieu", path: "/configuration" };
     });
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toBe("Home");
@@ -474,18 +494,21 @@ describe("panel lifecycle and screens", () => {
     ).toBe(true);
     await act(async () => {
       panel.hass = { ...hass, themes: { darkMode: false } };
+      await new Promise(requestAnimationFrame);
     });
     expect(panel.dataset.theme).toBe("light");
     listeners.forEach((listener) => listener());
     expect(panel.dataset.theme).toBe("light");
     await act(async () => {
       panel.hass = { ...hass, themes: { darkMode: true } };
+      await new Promise(requestAnimationFrame);
     });
     matches = false;
     listeners.forEach((listener) => listener());
     expect(panel.dataset.theme).toBe("dark");
     await act(async () => {
       panel.hass = hass;
+      await new Promise(requestAnimationFrame);
       const updateRoute = () => {
         panel.route = {
           prefix: "/clacamieu",
@@ -706,6 +729,7 @@ describe("app shell resilience", () => {
     await act(async () => tab("Security").click());
     await act(async () => {
       panel.hass = { ...hass, hassUrl: (path: string) => path };
+      await new Promise(requestAnimationFrame);
     });
     await act(async () =>
       Array.from(shadow.querySelectorAll('[role="alert"] button'))

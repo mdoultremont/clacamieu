@@ -1,5 +1,5 @@
 import { numeric } from "./home-view";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import {
   airLevel,
   buildRoomLighting,
@@ -191,8 +191,8 @@ export interface IsoFrame {
 
 /** The viewBox around a floor, with room for its walls, plinth and furniture. */
 export function isoFrame(bounds: FloorBounds): IsoFrame {
-  const left = isoPoint(bounds.minX, bounds.maxY)[0] - 48;
-  const right = isoPoint(bounds.maxX, bounds.minY)[0] + 48;
+  const left = isoPoint(bounds.minX, bounds.maxY)[0] - 18;
+  const right = isoPoint(bounds.maxX, bounds.minY)[0] + 18;
   const top = isoPoint(bounds.minX, bounds.minY)[1] - 80;
   const bottom = isoPoint(bounds.maxX, bounds.maxY)[1] + 36;
   return { x: left, y: top, width: right - left, height: bottom - top };
@@ -351,7 +351,7 @@ export function snapOpeningToWall(
 }
 
 export function formatMeters(value: number, language: string): string {
-  return new Intl.NumberFormat(locale(language), {
+  return numberFormatter(language, {
     maximumFractionDigits: 2,
   }).format(value);
 }
@@ -695,7 +695,7 @@ export function buildFloorplanView(
 ): FloorplanView {
   const t = messages(hass.language);
   const format = (value: number, digits: number) =>
-    new Intl.NumberFormat(locale(hass.language), {
+    numberFormatter(hass.language, {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     }).format(value);

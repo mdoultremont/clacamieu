@@ -288,7 +288,10 @@ describe("configuration flow", () => {
         shadow.querySelector('[aria-label="Show Plug power"]') as HTMLButtonElement
       ).click();
     });
-    await clickAndGoBack("Cancel");
+    await click("Cancel");
+    await click("Keep editing");
+    await click("Cancel");
+    await clickAndGoBack("Discard changes");
     expect(location.pathname).toBe("/clacamieu/plus");
     expect(
       vi

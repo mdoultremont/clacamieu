@@ -7,11 +7,10 @@ import {
   type CSSProperties,
 } from "react";
 import { cn } from "cn";
-import {
-  formatDuration,
-  formatElapsed,
-  type CycleChip,
-} from "../cycle-view";
+import { formatDuration, formatElapsed, type CycleChip } from "../cycle-view";
+import { useCycleDismissals, useCycles } from "../use-cycles";
+import { buildCycleChips, type CycleAppliance } from "../cycle-view";
+import type { HassLike } from "../types";
 import { messages } from "../i18n";
 import { RouteLink } from "./route-link";
 import { Button } from "./ui/button";
@@ -331,5 +330,32 @@ function Wave() {
         />
       ))}
     </span>
+  );
+}
+
+export function HomeCycles({
+  hass,
+  appliances,
+  now,
+}: {
+  hass: HassLike;
+  appliances: CycleAppliance[];
+  now: Date;
+}) {
+  const cycles = useCycles(hass, appliances, now);
+  const { dismissed, dismiss } = useCycleDismissals(hass);
+  return (
+    <CycleIslands
+      chips={buildCycleChips(
+        appliances,
+        cycles,
+        dismissed,
+        now.getTime(),
+        hass.language,
+      )}
+      now={now}
+      language={hass.language}
+      onDismiss={dismiss}
+    />
   );
 }

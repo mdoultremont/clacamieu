@@ -28,7 +28,32 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
     base: command === "build" ? "/clacamieu_static/" : "/",
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: "maison-shadow-styles",
+        apply: "build",
+        enforce: "post",
+        generateBundle(_, bundle) {
+          for (const asset of Object.values(bundle)) {
+            if (asset.type !== "asset" || !asset.fileName.endsWith(".css"))
+              continue;
+            const css = String(asset.source);
+            const globalRules =
+              /@(?:property\s+[^\s{]+|font-face)\s*\{[^{}]*\}/g;
+            const globals = css.match(globalRules);
+            if (!globals) continue;
+            asset.source = css.replace(globalRules, "");
+            this.emitFile({
+              type: "asset",
+              fileName: asset.fileName + ".globals.css",
+              source: globals.join("\n"),
+            });
+          }
+        },
+      },
+    ],
     define: { __CLACAMIEU_DEV__: JSON.stringify(credentials) },
     resolve: {
       alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import {
   Fragment,
+  lazy,
+  Suspense,
   useEffect,
   useId,
   useMemo,
@@ -48,7 +50,6 @@ import { areaIcon } from "./area-icon";
 import { BackLink } from "./back-link";
 import { toneClass } from "./home-status";
 import { Tray } from "./tray";
-import { VacuumCustomization } from "./vacuum-customization";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -67,6 +68,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
+
+const VacuumCustomization = lazy(() =>
+  import("./vacuum-customization").then((module) => ({
+    default: module.VacuumCustomization,
+  })),
+);
 
 type Act = (action: ServiceAction) => Promise<boolean>;
 
@@ -332,6 +339,7 @@ export function Vacuum({
         ),
       }
     : null;
+  const [customizationOpened, setCustomizationOpened] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   return (
     <>
@@ -348,7 +356,10 @@ export function Vacuum({
               className="size-11 shrink-0 text-muted-foreground"
               aria-label={t.customizeVacuum}
               title={t.customizeVacuum}
-              onClick={() => setCustomizing(true)}
+              onClick={() => {
+                setCustomizationOpened(true);
+                setCustomizing(true);
+              }}
             >
               <SlidersHorizontal />
             </Button>
@@ -380,14 +391,16 @@ export function Vacuum({
           ))}
         </>
       )}
-      {onCustomize && (
-        <VacuumCustomization
-          order={vacuumSectionOrder(config.vacuum)}
-          language={hass.language}
-          open={customizing}
-          onOpenChange={setCustomizing}
-          onSave={onCustomize}
-        />
+      {onCustomize && customizationOpened && (
+        <Suspense fallback={null}>
+          <VacuumCustomization
+            order={vacuumSectionOrder(config.vacuum)}
+            language={hass.language}
+            open={customizing}
+            onOpenChange={setCustomizing}
+            onSave={onCustomize}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -457,6 +470,10 @@ function StatusTray({
   onAction: Act;
 }) {
   const t = messages(language);
+  const quick =
+    (view.phase === "docked" || view.phase === "idle") &&
+    (view.shortcuts.find((shortcut) => shortcut.available)?.action ??
+      view.start);
   const control = (action: VacuumView["controls"][number], index: number) => {
     const Icon = controlIcons[action.service];
     return view.underway ? (
@@ -504,6 +521,18 @@ function StatusTray({
               </p>
             )}
           </div>
+          {quick && (
+            <Button
+              size="icon"
+              className="size-11 shrink-0"
+              aria-label={quick.label}
+              title={quick.label}
+              disabled={isBusy(quick.entityId) || isBusy(view.id)}
+              onClick={() => onAction(quick)}
+            >
+              <Play />
+            </Button>
+          )}
           {!view.underway && view.controls.map(control)}
         </div>
         {view.progress !== null && (

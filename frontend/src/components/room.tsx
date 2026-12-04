@@ -13,9 +13,19 @@ import {
   Wind,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useMemo,
+  useRef,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { messages } from "../i18n";
 import { formatEnergy, formatWatts, runningWatts } from "../plug-power-view";
+import { buildRoomView } from "../room-view";
 import type {
   RoomDevice,
   RoomElement,
@@ -23,6 +33,7 @@ import type {
   RoomView,
 } from "../room-view";
 import type {
+  DashboardConfig,
   HassLike,
   PlugReading,
   RoomEntityConfig,
@@ -65,6 +76,21 @@ type ActionProps = {
   isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => Promise<boolean>;
 };
+
+export function RoomScreen({
+  areaId,
+  config,
+  ...props
+}: Omit<Parameters<typeof Room>[0], "view"> & {
+  areaId: string;
+  config: DashboardConfig;
+}) {
+  const view = useMemo(
+    () => buildRoomView(props.hass, config, areaId),
+    [props.hass, config, areaId],
+  );
+  return view && <Room {...props} view={view} />;
+}
 
 export function Room({
   view,
@@ -593,6 +619,10 @@ function Brightness({
   onAction,
 }: { light: RoomLight; language: string } & ActionProps) {
   const [value, setValue] = useState(light.brightness ?? 100);
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setValue(light.brightness ?? 100);
+  }, [light.brightness]);
   return (
     <Item size="sm" role="listitem">
       <ItemMedia className="text-muted-foreground">
@@ -607,6 +637,16 @@ function Brightness({
           max={100}
           step={1}
           disabled={isBusy(light.id) || !light.available}
+          onPointerDownCapture={() => {
+            dragging.current = true;
+          }}
+          onPointerUpCapture={() => {
+            dragging.current = false;
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+            setValue(light.brightness ?? 100);
+          }}
           onValueChange={([next]) => setValue(next)}
           onValueCommit={async ([next]) => {
             const done = await onAction({
@@ -677,7 +717,7 @@ function LightRows({
         <>
           <ItemSeparator />
           <Brightness
-            key={`${light.id}-${light.brightness}`}
+            key={light.id}
             light={light}
             language={language}
             isBusy={isBusy}

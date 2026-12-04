@@ -74,6 +74,7 @@ export function Security({
   const attention = groups.flatMap(({ key }) =>
     view[key].sensors.filter((sensor) => sensor.active),
   );
+  const offline = view.openings.sensors.filter((sensor) => !sensor.available);
   return (
     <>
       <header className="flex items-center justify-between gap-2">
@@ -97,7 +98,7 @@ export function Security({
       {view.alarm && (
         <Alarm key={view.alarm.id} alarm={view.alarm} hass={hass} />
       )}
-      {attention.length > 0 && (
+      {(attention.length > 0 || offline.length > 0) && (
         <section
           aria-label={t.securityAttention}
           data-attention
@@ -107,12 +108,27 @@ export function Security({
             <TriangleAlert className="size-3.5" />
             {t.securityAttention}
           </h2>
-          <SensorRows
-            sensors={attention}
-            hass={hass}
-            now={now}
-            onMoreInfo={onMoreInfo}
-          />
+          {attention.length > 0 && (
+            <SensorRows
+              sensors={attention}
+              hass={hass}
+              now={now}
+              onMoreInfo={onMoreInfo}
+            />
+          )}
+          {offline.length > 0 && (
+            <details className="tray-card px-4">
+              <summary className="min-h-11 cursor-pointer py-3 text-sm">
+                {t.securityUnavailable(offline.length)}
+              </summary>
+              <SensorRows
+                sensors={offline}
+                hass={hass}
+                now={now}
+                onMoreInfo={onMoreInfo}
+              />
+            </details>
+          )}
         </section>
       )}
       {view.cameras.length > 0 && (
@@ -211,6 +227,8 @@ function CameraStill({
   onOpen: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
+  const delay = useRef(10_000);
+  const reschedule = useRef<() => void>(() => {});
   const [refresh, setRefresh] = useState(() => Date.now());
   const [loaded, setLoaded] = useState(false);
   const [failedSource, setFailedSource] = useState<string | null>(null);
@@ -218,11 +236,12 @@ function CameraStill({
     let visible = false;
     let timer: number | undefined;
     const schedule = (refreshNow: boolean) => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       if (!visible || document.visibilityState === "hidden") return;
       if (refreshNow) setRefresh(Date.now());
-      timer = window.setInterval(() => setRefresh(Date.now()), 10_000);
+      timer = window.setTimeout(() => setRefresh(Date.now()), delay.current);
     };
+    reschedule.current = () => schedule(false);
     const updateVisibility = () => schedule(true);
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -231,7 +250,7 @@ function CameraStill({
     observer.observe(button.current!);
     document.addEventListener("visibilitychange", updateVisibility);
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       observer.disconnect();
       document.removeEventListener("visibilitychange", updateVisibility);
     };
@@ -260,10 +279,14 @@ function CameraStill({
             alt=""
             className={`absolute inset-0 h-full w-full object-cover ${loaded && !unavailable ? "" : "opacity-0"}`}
             onLoad={() => {
+              delay.current = 10_000;
+              reschedule.current();
               setLoaded(true);
               setFailedSource(null);
             }}
             onError={() => {
+              delay.current = delay.current === 10_000 ? 30_000 : 60_000;
+              reschedule.current();
               setLoaded(false);
               setFailedSource(image);
             }}

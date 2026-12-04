@@ -98,7 +98,7 @@ export function buildRoomFooter(
     ]
       .filter((part) => part !== null)
       .join(" · ");
-    if (text) add("power", text);
+    if (text && (watts !== 0 || kwh !== 0)) add("power", text);
   }
   if (room.lightsOn) add("lights", t.roomLightsOn(room.lightsOn));
   if (!items.length && room.hasLights) add("lightsOff", t.roomLightsOff);

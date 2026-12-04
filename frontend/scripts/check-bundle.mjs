@@ -21,6 +21,7 @@ if (existsSync(envPath)) {
   secrets.push(HA_TOKEN, HA_URL);
 }
 const scripts = [];
+const styles = [];
 for (const entry of readdirSync(directory, {
   recursive: true,
   withFileTypes: true,
@@ -31,6 +32,7 @@ for (const entry of readdirSync(directory, {
     !secrets.some((value) => data.includes(value)),
     "Development credential in distribution",
   );
+  if (entry.name.endsWith(".css")) styles.push(data.toString());
   if (entry.name.endsWith(".js")) {
     const script = data.toString();
     for (const marker of [
@@ -68,8 +70,8 @@ const eagerList = [...eager]
   .map(([file, size]) => `${relative(directory, file)} ${size}`)
   .join(", ");
 assert(
-  eagerTotal <= 160_000,
-  `Initial load exceeds 160 kB gzipped: ${eagerTotal} bytes (${eagerList})`,
+  eagerTotal <= 130_000,
+  `Initial load exceeds 130 kB gzipped: ${eagerTotal} bytes (${eagerList})`,
 );
 // A string each editor-only library ships in its JavaScript.
 for (const [library, marker] of [
@@ -87,7 +89,7 @@ for (const [library, marker] of [
       `${library} is in the initial load through ${relative(directory, file)}`,
     );
 }
-const fonts = scripts.flatMap((script) =>
+const fonts = styles.flatMap((script) =>
   [...script.matchAll(/url\(([^)]+)\)/g)]
     .map((match) => match[1].replaceAll(/["']/g, ""))
     .filter((url) => /\.woff2?$/.test(url)),

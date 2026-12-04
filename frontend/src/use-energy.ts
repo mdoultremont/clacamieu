@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import { useEffect, useRef, useState } from "react";
 import {
   energyRange,
@@ -34,8 +35,9 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
     setState({ status: "loading" });
   }, [period, timeZone]);
   useEffect(() => {
-    let active = true;
+    let generation = 0;
     async function load() {
+      const requestId = ++generation;
       const source = latestHass.current;
       let prefs: EnergyPrefs | null;
       try {
@@ -44,12 +46,12 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
         // Home Assistant answers "not_found" until energy is set up. Anything
         // else is a failed request, which a retry can fix.
         if ((reason as { code?: unknown } | null)?.code !== "not_found") {
-          if (active) setState({ status: "error" });
+          if (requestId === generation) setState({ status: "error" });
           return;
         }
         prefs = null;
       }
-      if (!active) return;
+      if (requestId !== generation) return;
       if (!prefs || !energySources(prefs).statisticIds.length) {
         setState({ status: "empty" });
         return;
@@ -106,7 +108,7 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
               })
             : Promise.resolve([]),
         ]);
-        if (active)
+        if (requestId === generation)
           setState({
             status: "ready",
             period,
@@ -115,17 +117,14 @@ export function useEnergy(hass: HassLike, period: EnergyPeriod) {
             now,
           });
       } catch {
-        if (active) setState({ status: "error" });
+        if (requestId === generation) setState({ status: "error" });
       }
     }
-    void load();
-    const timer = window.setInterval(
-      () => setRevision((value) => value + 1),
-      300_000,
-    );
+
+    const stop = pollWhileVisible(load, 300_000);
     return () => {
-      active = false;
-      window.clearInterval(timer);
+      generation++;
+      stop();
     };
   }, [hass.callWS, period, timeZone, revision]);
   return { state, reload: () => setRevision((value) => value + 1) };

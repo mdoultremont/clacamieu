@@ -1,0 +1,1 @@
+import{u as r}from"./dashboard-config-CrN9t1uD.js";const a={name:"chevron-down",size:24,node:[["path",{d:"m6 9 6 6 6-6",key:"qrunsl"}]]};a.node;const d=r(a);var t=Object.defineProperty,c=(e,n)=>t(e,"name",{value:n,configurable:!0});function m(e,[n,o]){return Math.min(o,Math.max(n,e))}c(m,"clamp");export{d as C,m as c};
