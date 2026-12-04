@@ -1,1 +1,0 @@
-import{r}from"./dashboard-config-7W5zHapR.js";const n=r.createContext(null);function e(){const t=r.useContext(n);if(!t)throw new Error("A panel portal container is required.");return t}export{n as P,e as u};

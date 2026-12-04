@@ -355,6 +355,7 @@ describe("energy screen and loading", () => {
     await mount();
     expect(container.querySelector("[data-energy-nothing]")).not.toBeNull();
     expect(container.textContent).not.toContain(note);
+    expect(container.textContent).not.toContain("No kWh recorded");
   });
   it("offers retry after a statistics failure", async () => {
     const original = hass.callWS;

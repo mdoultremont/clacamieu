@@ -31,7 +31,7 @@ function Still({ picture }: { picture: string | null }) {
   );
   return (
     <div ref={ref} data-unavailable={snapshot.unavailable}>
-      {snapshot.src && !snapshot.unavailable && (
+      {snapshot.src && (
         <img
           src={snapshot.src}
           onLoad={snapshot.onLoad}
@@ -116,6 +116,28 @@ describe("camera snapshot", () => {
     expect(image()!.src).toBe(first);
     await wait(1);
     expect(image()!.src).not.toBe(first);
+  });
+  it("leaves an offline camera idle", async () => {
+    const observer = vi.fn();
+    vi.stubGlobal("IntersectionObserver", observer);
+    await mount(null);
+    expect(observer).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("keeps the compact row during retries until a frame loads", async () => {
+    let probe!: HTMLImageElement;
+    vi.stubGlobal("Image", class {
+      constructor() { return (probe = document.createElement("img")); }
+    });
+    await mount();
+    await fire("error");
+    await wait(30_000);
+    expect(container.firstElementChild?.getAttribute("data-unavailable")).toBe("true");
+    await act(async () => probe.dispatchEvent(new Event("error")));
+    await wait(60_000);
+    expect(container.firstElementChild?.getAttribute("data-unavailable")).toBe("true");
+    await act(async () => probe.dispatchEvent(new Event("load")));
+    expect(container.firstElementChild?.getAttribute("data-unavailable")).toBe("false");
   });
   it("is unavailable without a picture or when the first fetch fails", async () => {
     await mount(null);

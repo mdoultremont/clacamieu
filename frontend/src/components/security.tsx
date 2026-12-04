@@ -260,7 +260,7 @@ function CameraStill({
         onClick={onOpen}
         className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${unavailable ? "min-h-12 gap-3 px-4 py-2 text-left" : "aspect-video justify-center text-muted-foreground"}`}
       >
-        {src && !unavailable && (
+        {src && (
           <img
             src={src}
             alt=""

@@ -71,12 +71,12 @@ it("keeps the critical percentage ahead of the offline icon", async () => {
 
 it("shows a CO₂ alert whole beside an offline device and a critical battery", async () => {
   // A Home tile on a 390 px phone: a 173 px tray line with 10 px paddings.
-  const marksWidths = [80, 70, 66, 38];
+  const marksWidths = [80, 70, 60, 38];
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(173);
   vi.spyOn(window, "getComputedStyle").mockReturnValue({
     paddingLeft: "10px",
     paddingRight: "10px",
-    columnGap: "12px",
+    columnGap: "8px",
   } as CSSStyleDeclaration);
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function (this: Element) {
@@ -110,14 +110,14 @@ it("shows a CO₂ alert whole beside an offline device and a critical battery", 
   );
   const line = container.querySelector(".tray")!.lastElementChild!;
   const [readings, marks] = line.children;
-  // 80 + 12 + 66 px overflows the 153 px line, so the offline icon goes.
+  // 80 + 8 + 60 px fits within the 153 px line.
   expect(
     [...readings.children]
       .filter((child) => !child.hasAttribute("aria-hidden"))
       .map((child) => child.textContent),
   ).toEqual(["1,338 ppm"]);
   expect(marks.textContent).toBe("5 %");
-  expect(marks.querySelectorAll("svg")).toHaveLength(1);
+  expect(marks.querySelectorAll("svg")).toHaveLength(2);
   expect(
     marks.querySelector('[aria-label="Battery 5 %"]')!.className,
   ).toContain("text-destructive");

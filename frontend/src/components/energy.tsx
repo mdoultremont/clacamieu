@@ -351,10 +351,12 @@ function EnergyBreakdown({
                       {t.energyIncludedIn(device.includedIn)}
                     </ItemDescription>
                   )}
-                  <ItemDescription className="tabular-nums">
-                    {device.kwh === null ? t.energyNoReadings : energy(device.kwh)}
-                    {device.share !== null && ` · ${number(device.share, 1)} %`}
-                  </ItemDescription>
+                  {(view.kwh !== null || device.kwh !== null) && (
+                    <ItemDescription className="tabular-nums">
+                      {device.kwh === null ? t.energyNoReadings : energy(device.kwh)}
+                      {device.share !== null && ` · ${number(device.share, 1)} %`}
+                    </ItemDescription>
+                  )}
                 </ItemContent>
                 {(device.watts !== null || device.cost !== null) && (
                   <ItemActions className="shrink-0 flex-col items-end gap-0 tabular-nums">

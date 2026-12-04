@@ -474,30 +474,32 @@ function Maison({
       {route.screen === "configuration" &&
       hass.user.is_admin &&
       configLoaded ? (
-        <Suspense
-          fallback={
-            <div className="page-content">
-              <ScreenSkeleton label={t.loadingScreen} />
-            </div>
-          }
-        >
-          <Configuration
-            key={draftKey}
-            hass={hass}
-            config={config}
-            onCancel={leaveConfiguration}
-            onSave={async (draft) => {
-              try {
-                await saveConfig(draft);
-              } catch (reason) {
-                if ((reason as { code?: unknown } | null)?.code === "conflict")
-                  setStaleDraft(true);
-                throw reason;
-              }
-              setError(null);
-            }}
-          />
-        </Suspense>
+        <ErrorBoundary inline language={() => hass.language}>
+          <Suspense
+            fallback={
+              <div className="page-content">
+                <ScreenSkeleton label={t.loadingScreen} />
+              </div>
+            }
+          >
+            <Configuration
+              key={draftKey}
+              hass={hass}
+              config={config}
+              onCancel={leaveConfiguration}
+              onSave={async (draft) => {
+                try {
+                  await saveConfig(draft);
+                } catch (reason) {
+                  if ((reason as { code?: unknown } | null)?.code === "conflict")
+                    setStaleDraft(true);
+                  throw reason;
+                }
+                setError(null);
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <>
           <main

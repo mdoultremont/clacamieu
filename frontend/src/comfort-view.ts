@@ -48,7 +48,6 @@ export function buildComfortView(
       const [temperature, humidity, co2] = resolved.map(({ entity }) =>
         numeric(entity?.state),
       );
-      if (resolved.every(({ entity }) => !entity)) return [];
       const sensors = (index.area.get(room.area_id) ?? []).filter(
         (entity) =>
           entity.entity_id.startsWith("sensor.") &&
@@ -58,6 +57,7 @@ export function buildComfortView(
       const dewPoint = sensors.find((entity) =>
         /_dew_?point$/.test(entity.entity_id),
       );
+      if (!dewPoint && resolved.every(({ entity }) => !entity)) return [];
       return [
         {
           id: room.area_id,
@@ -71,8 +71,8 @@ export function buildComfortView(
           dewPointUnit: dewPoint?.attributes.unit_of_measurement ?? "°C",
           perception: roomPerception(hass, room.area_id, humidity),
           problems: [
-            ...(humidity !== null && humidity > 70 ? [t.highHumidity] : []),
-            ...(co2 !== null && co2 > 1200 ? [t.highCo2] : []),
+            ...(humidity !== null && humidity >= 70 ? [t.highHumidity] : []),
+            ...(co2 !== null && co2 >= 1200 ? [t.highCo2] : []),
           ],
         },
       ];
@@ -166,7 +166,7 @@ export function roomPerception(
         ? t.comfortPerception.dry
         : humidity <= 60
           ? t.comfortPerception.comfortable
-          : humidity <= 70
+          : humidity < 70
             ? t.comfortPerception.humid
             : t.comfortPerception.veryHumid;
   if (!perception) return humidityLabel;

@@ -41,6 +41,13 @@ function addSensor(
 }
 
 describe("comfort climate", () => {
+  it("includes a room measured only by dew point", () => {
+    const hass = climateFixture();
+    addSensor(hass, "sensor.a_dew_point", "11", "room_a", { device_class: "temperature" });
+    expect(buildComfortView(hass, automatic).rooms).toMatchObject([
+      { id: "room_a", temperature: null, dewPoint: 11 },
+    ]);
+  });
   it("never takes a derived dew point for the room temperature", () => {
     const hass = climateFixture();
     addSensor(hass, "sensor.a_climate_dew_point", "11", "room_a", {
@@ -141,11 +148,11 @@ describe("comfort climate", () => {
     ["40", "Confortable", false],
     ["60", "Confortable", false],
     ["60.1", "Humide", false],
-    ["70", "Humide", false],
+    ["70", "Très humide", true],
     ["70.1", "Très humide", true],
     ["unavailable", null, false],
   ])(
-    "labels humidity %s and flags only above 70",
+    "labels humidity %s and flags values from 70",
     (value, perception, problem) => {
       const hass = climateFixture();
       addSensor(hass, "sensor.humidity", String(value), "room_a", {
@@ -176,7 +183,7 @@ describe("comfort climate", () => {
     });
     const rooms = buildComfortView(hass, automatic).rooms;
     expect(rooms.map((room) => room.id)).not.toContain("outdoor");
-    expect(rooms[0].problems).toEqual(["Humidité élevée"]);
+    expect(rooms[0].problems).toEqual(["Humidité élevée", "CO₂ élevé"]);
     expect(rooms[1].problems).toEqual(["CO₂ élevé"]);
     expect(sortComfortRooms(rooms, "co2").map((r) => r.id)).toEqual([
       "room_b",

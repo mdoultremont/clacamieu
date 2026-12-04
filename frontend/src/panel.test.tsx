@@ -556,7 +556,7 @@ describe("panel lifecycle and screens", () => {
     const hass = fixture();
     for (const [id, state, attributes] of [
       ["alarm_control_panel.example", "disarmed", { supported_features: 2 }],
-      ["binary_sensor.door", "on", { device_class: "door" }],
+      ["binary_sensor.door", "on", { device_class: "door", friendly_name: "Patio door" }],
       ["binary_sensor.leak", "on", { device_class: "moisture" }],
     ] as const)
       hass.states[id] = {
@@ -574,7 +574,7 @@ describe("panel lifecycle and screens", () => {
     const card = tray.querySelector("a")!;
     expect(card.getAttribute("href")).toBe("/clacamieu/securite");
     expect(tray.firstElementChild?.textContent).toBe(
-      "1 open · 1 leak detected",
+      "Patio door open · 1 leak detected",
     );
     expect(tray.firstElementChild?.className).toContain("text-destructive");
     expect(tray.lastElementChild).toBe(card);

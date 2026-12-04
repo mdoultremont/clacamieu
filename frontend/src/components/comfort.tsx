@@ -151,7 +151,7 @@ export function Comfort({
                   <MeterRow
                     label={<Co2Label text={t.co2} />}
                     value={co2!}
-                    alert={room.co2 > 1200}
+                    alert={room.co2 >= 1200}
                     meter={<Meter value={room.co2} scale={co2Scale} />}
                   />
                 )}
@@ -159,7 +159,7 @@ export function Comfort({
                   <MeterRow
                     label={t.humidity}
                     value={humidity!}
-                    alert={room.humidity > 70}
+                    alert={room.humidity >= 70}
                     meter={
                       <Meter value={room.humidity} scale={humidityScale} />
                     }

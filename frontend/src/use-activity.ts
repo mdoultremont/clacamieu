@@ -28,7 +28,10 @@ export function useActivity(hass: HassLike) {
       return;
     }
     let active = true;
+    let pending = true;
     const fetch = () => {
+      if (!pending || document.visibilityState === "hidden") return;
+      pending = false;
       const start = new Date(Date.now() - activityWindowHours * 3600_000);
       latestHass.current
         .callWS<LogbookEntry[]>({
@@ -47,7 +50,9 @@ export function useActivity(hass: HassLike) {
         : window.setTimeout(fetch, 1500);
     previous.current = signature;
     if (timer === undefined) fetch();
+    document.addEventListener("visibilitychange", fetch);
     return () => {
+      document.removeEventListener("visibilitychange", fetch);
       clearTimeout(timer);
       active = false;
     };

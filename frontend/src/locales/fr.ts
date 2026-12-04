@@ -560,6 +560,7 @@ export const fr: Messages = {
       : `${count} lumière${count === 1 ? "" : "s"} allumée${count === 1 ? "" : "s"}`,
   openingsClosed: (count) =>
     `${count} ouverture${count === 1 ? "" : "s"} fermée${count === 1 ? "" : "s"}`,
+  namedOpening: (name) => `${name} ouverte`,
   openingsOpen: (count) => `${count} ouverte${count === 1 ? "" : "s"}`,
   noLeak: "aucune fuite",
   leak: "fuite détectée",

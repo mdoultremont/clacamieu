@@ -105,6 +105,7 @@ export function AlarmCard({
   const alerts = [security.openings, security.leaks, security.detectors]
     .filter((group) => group.alert);
   const { openings } = security;
+  const open = openings.sensors.filter((sensor) => sensor.active);
   return (
     <StatusCard
       icon={summary.tone === "idle" ? Shield : ShieldCheck}
@@ -116,7 +117,7 @@ export function AlarmCard({
         alerts.length > 0 && (
           <span className="truncate">{alerts.map((group, index) => (
             <Fragment key={index}>
-              {index > 0 && " · "}{group.stateSummary}
+              {index > 0 && " · "}{group === openings && open.length === 1 ? t.namedOpening(open[0].name) : group.stateSummary}
               {group.unavailableSummary && <span className="text-muted-foreground"> · {group.unavailableSummary}</span>}
             </Fragment>
           ))}</span>

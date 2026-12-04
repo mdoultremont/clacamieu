@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
 from pytest_homeassistant_custom_component.typing import (
     ClientSessionGenerator,
@@ -1267,7 +1268,16 @@ async def test_settings_keep_to_the_entities_a_user_can_read(
     kitchen = area_registry.async_get_or_create("Kitchen")
     bedroom = area_registry.async_get_or_create("Bedroom")
     await _setup_dashboard(hass)
+    registry = er.async_get(hass)
+    for name, area in (("open", kitchen), ("secret", kitchen), ("private", bedroom)):
+        entry = registry.async_get_or_create(
+            "light", "test", name, suggested_object_id=name
+        )
+        registry.async_update_entity(entry.entity_id, area_id=area.id)
     floorplan = _floorplan(kitchen.id)
+    floorplan["floors"][0]["rooms"].append(
+        {**floorplan["floors"][0]["rooms"][0], "id": "bedroom", "area_id": bedroom.id}
+    )
     floorplan["floors"][0]["markers"] = [
         {"entity_id": "light.open", "x": 1, "y": 1},
         {"entity_id": "light.secret", "x": 2, "y": 2},
@@ -1278,6 +1288,7 @@ async def test_settings_keep_to_the_entities_a_user_can_read(
         {
             "type": "clacamieu/dashboard/config/update",
             "home_cards": [
+                {"id": "rooms", "type": "rooms", "area_ids": [kitchen.id, bedroom.id]},
                 {"id": "summary", "type": "summary"},
                 {"id": "alarm", "type": "alarm", "entity_id": "alarm_control_panel.a"},
                 {"id": "robot", "type": "vacuum", "entity_id": "vacuum.open"},
@@ -1335,6 +1346,7 @@ async def test_settings_keep_to_the_entities_a_user_can_read(
     result = restricted["result"]
     assert result["revision"] == saved["result"]["revision"]
     assert result["home_cards"] == [
+        {"id": "rooms", "type": "rooms", "area_ids": [kitchen.id]},
         {"id": "summary", "type": "summary"},
         {"id": "robot", "type": "vacuum", "entity_id": "vacuum.open"},
         {
@@ -1351,13 +1363,14 @@ async def test_settings_keep_to_the_entities_a_user_can_read(
             "co2_entity_id": "sensor.open_co2",
             "entities": [{"entity_id": "switch.open", "display": "power"}],
         },
-        {"area_id": bedroom.id, "hidden": True},
     ]
     assert result["security"] == {"hidden_entity_ids": ["binary_sensor.open"]}
     assert result["floorplan"]["floors"][0]["markers"] == [
         {"entity_id": "light.open", "x": 1.0, "y": 1.0}
     ]
-    assert result["floorplan"]["floors"][0]["rooms"] == floorplan["floors"][0]["rooms"]
+    assert (
+        result["floorplan"]["floors"][0]["rooms"] == floorplan["floors"][0]["rooms"][:2]
+    )
     assert "secret" not in str(result)
     # An admin still reads everything, and the stored settings are untouched.
     everything = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})

@@ -163,7 +163,7 @@ export function RoomMarks({
   const t = messages(language);
   if (!hasDeviceMarks(room)) return null;
   return (
-    <div className={cn("flex shrink-0 items-center gap-2.5", className)}>
+    <div className={cn("flex shrink-0 items-center gap-2.5", detail === "icons" && "gap-1", className)}>
       {room.offline > 0 && !(detail === "bare" && room.battery && room.battery.level <= 10) && (
         <Mark
           icon={WifiOff}
@@ -335,7 +335,7 @@ function RoomFooter({
     ? shown.map((index) => items[index]).filter(Boolean)
     : items;
   return (
-    <TrayLine ref={row} className="gap-3 tabular-nums">
+    <TrayLine ref={row} className="gap-2 tabular-nums">
       <div className="relative flex min-w-0 flex-1 items-center gap-3">
         <div
           ref={ruler}

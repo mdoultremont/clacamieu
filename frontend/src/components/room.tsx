@@ -846,11 +846,10 @@ function LightingTray({
 } & ActionProps) {
   const t = messages(language);
   const [value, setValue] = useState(lighting.brightness ?? 100);
-  const [synced, setSynced] = useState(lighting.brightness);
-  if (synced !== lighting.brightness) {
-    setSynced(lighting.brightness);
-    setValue(lighting.brightness ?? 100);
-  }
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setValue(lighting.brightness ?? 100);
+  }, [lighting.brightness]);
   const { on } = lighting;
   return (
     <Tray>
@@ -896,6 +895,12 @@ function LightingTray({
               max={100}
               step={1}
               disabled={isBusy(lighting.entityId)}
+              onPointerDownCapture={() => { dragging.current = true; }}
+              onPointerUpCapture={() => { dragging.current = false; }}
+              onPointerCancel={() => {
+                dragging.current = false;
+                setValue(lighting.brightness ?? 100);
+              }}
               onValueChange={([next]) => setValue(next)}
               onValueCommit={async ([next]) => {
                 const done = await onAction({

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Security } from "./components/security";
 import { DevelopmentWriteBlocked } from "./dev-hass";
 import { PortalContainerContext } from "./portal-container";
+import { useActivity } from "./use-activity";
 import { buildSecurityView } from "./security-view";
 import type { HassLike } from "./types";
 
@@ -183,6 +184,40 @@ describe("security controls", () => {
   it("shows no attention section while everything is closed", async () => {
     await mount(fixture());
     expect(container.querySelector("[data-attention]")).toBeNull();
+  });
+  it("coalesces hidden activity changes into one read on return", async () => {
+    vi.useFakeTimers();
+    const hass = fixture();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    function Activity({ hass }: { hass: HassLike }) {
+      useActivity(hass);
+      return null;
+    }
+    container = document.createElement("div");
+    root = createRoot(container);
+    const render = (changed: string) => {
+      const door = {
+        ...hass.states["alarm_control_panel.example"],
+        entity_id: "binary_sensor.door",
+        attributes: { device_class: "door" },
+        last_changed: changed,
+      };
+      return act(async () => root.render(
+        <Activity hass={{ ...hass, states: { [door.entity_id]: door } }} />,
+      ));
+    };
+    await render("first");
+    expect(hass.callWS).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("hidden");
+    await render("second");
+    await act(async () => vi.advanceTimersByTime(1500));
+    await render("third");
+    await act(async () => vi.advanceTimersByTime(1500));
+    expect(hass.callWS).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(hass.callWS).toHaveBeenCalledTimes(2);
   });
   it("retries an initial activity read from the Security screen", async () => {
     const hass = fixture();
@@ -378,6 +413,8 @@ describe("security controls", () => {
   });
   it("shows a camera as unavailable when its first picture fails, then tries again", async () => {
     vi.useFakeTimers();
+    const probe = document.createElement("img");
+    vi.spyOn(window, "Image").mockImplementation(function () { return probe; });
     await mount(fixture());
     await act(async () =>
       container.querySelector("img")!.dispatchEvent(new Event("error")),
@@ -387,6 +424,9 @@ describe("security controls", () => {
     await act(async () => vi.advanceTimersByTime(10_000));
     expect(container.querySelector("img")).toBeNull();
     await act(async () => vi.advanceTimersByTime(20_000));
+    expect(container.querySelector("img")).toBeNull();
+    expect(probe.src).toContain("_clacamieu=");
+    await act(async () => probe.dispatchEvent(new Event("load")));
     expect(container.querySelector("img")).not.toBeNull();
   });
 });

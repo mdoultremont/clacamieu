@@ -12,6 +12,8 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from custom_components.clacamieu.const import DOMAIN
@@ -322,6 +324,7 @@ def ws_get_config(
     if not connection.user.is_admin:
         permissions = connection.user.permissions
         config = _readable_config(
+            hass,
             config,
             lambda entity_id: permissions.check_entity(entity_id, POLICY_READ),
         )
@@ -331,8 +334,43 @@ def ws_get_config(
 ROOM_SENSOR_KEYS = ("temperature_entity_id", "humidity_entity_id", "co2_entity_id")
 
 
+def _filter_room_areas(
+    hass: HomeAssistant, config: dict[str, Any], can_read: Callable[[str], bool]
+) -> None:
+    """Hide assigned areas with no readable entity, including device assignments."""
+    devices = dr.async_get(hass)
+    assigned: set[str] = set()
+    readable: set[str] = set()
+    for entry in er.async_get(hass).entities.values():
+        area = entry.area_id
+        if (
+            not area
+            and entry.device_id
+            and (device := devices.async_get(entry.device_id))
+        ):
+            area = device.area_id
+        if area and area not in readable:
+            assigned.add(area)
+            if can_read(entry.entity_id):
+                readable.add(area)
+    blocked = assigned - readable
+    if config.get(CONF_ROOMS) is not None:
+        config[CONF_ROOMS] = [
+            room for room in config[CONF_ROOMS] if room["area_id"] not in blocked
+        ]
+    for card in config.get(CONF_HOME_CARDS) or []:
+        if "area_ids" in card:
+            card["area_ids"] = [
+                area for area in card["area_ids"] if area not in blocked
+            ]
+    for floor in (config.get(CONF_FLOORPLAN) or {}).get("floors", []):
+        floor["rooms"] = [
+            room for room in floor["rooms"] if room.get("area_id") not in blocked
+        ]
+
+
 def _readable_config(
-    config: dict[str, Any], can_read: Callable[[str], bool]
+    hass: HomeAssistant, config: dict[str, Any], can_read: Callable[[str], bool]
 ) -> dict[str, Any]:
     """Drop every entity a restricted user cannot read from a settings copy.
 
@@ -340,6 +378,7 @@ def _readable_config(
     A card of one hidden entity goes with it, and a hidden sensor override
     leaves its room on automatic detection.
     """
+    _filter_room_areas(hass, config, can_read)
     if (cards := config.get(CONF_HOME_CARDS)) is not None:
         config[CONF_HOME_CARDS] = [
             (

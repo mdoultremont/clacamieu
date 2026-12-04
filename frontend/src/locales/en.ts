@@ -555,6 +555,7 @@ export const en = {
     count === 0 ? "No lights on" : `${count} light${count === 1 ? "" : "s"} on`,
   openingsClosed: (count: number) =>
     `${count} opening${count === 1 ? "" : "s"} closed`,
+  namedOpening: (name: string) => `${name} open`,
   openingsOpen: (count: number) => `${count} open`,
   noLeak: "no leaks",
   leak: "leak detected",
