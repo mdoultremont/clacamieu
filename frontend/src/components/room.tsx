@@ -37,6 +37,7 @@ import { AirMeter } from "./air-meter";
 import { entityIcons } from "./entity-icon";
 import { SensorRows } from "./sensor-rows";
 import { RoomCustomization } from "./room-customization";
+import { RoomHeatingSection } from "./room-heating";
 import { cn } from "cn";
 import { BackLink } from "./back-link";
 import { Tray, trayLine } from "./tray";
@@ -249,6 +250,15 @@ export function Room({
         >
           <Climate view={view} hass={hass} />
         </Tray>
+      )}
+      {view.heaters.length > 0 && (
+        <RoomHeatingSection
+          heaters={view.heaters}
+          language={language}
+          busy={busy}
+          onAction={onAction}
+          onMoreInfo={onMoreInfo}
+        />
       )}
       {sensors.length > 0 && (
         <section className="space-y-2" aria-label={t.sensors}>

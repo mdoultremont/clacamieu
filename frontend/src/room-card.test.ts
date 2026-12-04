@@ -24,6 +24,7 @@ const room = (overrides: Partial<RoomCard> = {}): RoomCard => ({
   plugs: [],
   offline: 0,
   battery: null,
+  heaters: [],
   ...overrides,
 });
 

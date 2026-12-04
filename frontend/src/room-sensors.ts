@@ -43,7 +43,7 @@ export function areaSensor(
   areaId: string,
   deviceClass: string,
 ): HassEntity | undefined {
-  return Object.values(hass.states).find(
+  const matches = Object.values(hass.states).filter(
     (entity) =>
       entity.entity_id.startsWith("sensor.") &&
       entity.attributes.device_class === deviceClass &&
@@ -54,6 +54,20 @@ export function areaSensor(
       entityArea(hass, entity.entity_id) === areaId &&
       !hass.entities[entity.entity_id]?.hidden &&
       !hass.entities[entity.entity_id]?.entity_category,
+  );
+  if (deviceClass !== "temperature" || matches.length <= 1) return matches[0];
+  // Prefer a dedicated room thermometer over a radiator valve's own sensor.
+  const climateDevices = new Set(
+    Object.keys(hass.states)
+      .filter((id) => id.startsWith("climate."))
+      .map((id) => hass.entities[id]?.device_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  return (
+    matches.find((entity) => {
+      const deviceId = hass.entities[entity.entity_id]?.device_id;
+      return !deviceId || !climateDevices.has(deviceId);
+    }) ?? matches[0]
   );
 }
 

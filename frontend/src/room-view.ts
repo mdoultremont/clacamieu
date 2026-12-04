@@ -3,6 +3,7 @@ import { numeric, plugReadings } from "./home-view";
 import { cycleTracker, type CycleTracker } from "./cycle-view";
 import { locale, messages } from "./i18n";
 import { displayOptions, type EntityDisplay } from "./room-display";
+import { buildRoomHeaters, type RoomHeater } from "./room-heating";
 import { airLevel } from "./room-lighting";
 import { areaSensor, entityArea, resolveRoomSensors } from "./room-sensors";
 import type {
@@ -87,6 +88,7 @@ export interface RoomView {
   outdoor: string | null;
   /** Lights, devices, and sensors list every element in saved order, hidden ones included. */
   lights: RoomLight[];
+  heaters: RoomHeater[];
   scenes: RoomEntity[];
   devices: RoomDevice[];
   sensors: RoomSensor[];
@@ -254,6 +256,7 @@ export function buildRoomView(
     scenes: entities
       .filter((entity) => entity.entity_id.startsWith("scene."))
       .map(entityView),
+    heaters: buildRoomHeaters(hass, areaId),
     devices: inSavedOrder(
       entities.flatMap((entity): RoomDevice[] => {
         const domain = entity.entity_id.split(".")[0] as DeviceDomain;

@@ -8,6 +8,7 @@ import {
 import type { ServiceAction } from "../types";
 import { co2Scale, Meter } from "./air-meter";
 import { FooterItem, RoomLightButton, RoomMarks } from "./room-card";
+import { RoomHeaterChip } from "./room-heating";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 
@@ -75,6 +76,18 @@ export function RoomLargeCard({
             </span>
           )}
         </div>
+        {room.heaters.length > 0 && (
+          <RoomHeaterChip
+            roomId={room.id}
+            roomName={room.name}
+            roomTemperature={room.temperature}
+            heaters={room.heaters}
+            language={language}
+            busy={busy}
+            onAction={onAction}
+            className="self-start"
+          />
+        )}
         {co2 && (
           <div className="flex items-center gap-2.5">
             <dl className="flex shrink-0 items-baseline gap-2">
