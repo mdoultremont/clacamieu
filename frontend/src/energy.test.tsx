@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Energy } from "./components/energy";
-import type { HassLike } from "./types";
+import type { DashboardConfig, HassEntity, HassLike } from "./types";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -66,11 +66,22 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 const mount = () => act(async () => root.render(<Energy hass={hass} />));
+type Message = { type: string } & Record<string, unknown>;
+// The live flow reads its nightly baseload over fourteen days.
+const isBaseload = (message: Message) =>
+  message.type === "recorder/statistics_during_period" &&
+  Date.parse(String(message.end_time)) -
+    Date.parse(String(message.start_time)) ===
+    14 * 86_400_000;
 const requests = () =>
   vi
     .mocked(hass.callWS)
     .mock.calls.map(([message]) => message)
-    .filter((message) => message.type === "recorder/statistics_during_period");
+    .filter(
+      (message) =>
+        message.type === "recorder/statistics_during_period" &&
+        !isBaseload(message),
+    );
 
 describe("energy screen and loading", () => {
   it("keeps ready content and tapped selection during and after refresh", async () => {
@@ -297,5 +308,250 @@ describe("energy screen and loading", () => {
     await act(async () => resolve({}));
     expect(container.textContent).toBe("Other screen");
     expect(hass.callWS).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("live energy flow", () => {
+  const config: DashboardConfig = { home_cards: null, rooms: [] };
+  const mountLive = async () => {
+    await act(async () =>
+      root.render(<Energy hass={hass} config={config} now={now} />),
+    );
+    await act(async () => {});
+  };
+  const flow = () => container.querySelector('svg[role="img"]');
+  function sensor(
+    id: string,
+    device: string,
+    state: string,
+    attributes: HassEntity["attributes"] = {},
+  ) {
+    hass.entities[id] = { entity_id: id, device_id: device };
+    hass.states[id] = {
+      entity_id: id,
+      state,
+      attributes,
+      last_changed: now.toISOString(),
+    } as HassEntity;
+  }
+  function plug(id: string, room: string, name: string, watts: number) {
+    hass.areas[room] = { area_id: room, name: room, icon: null };
+    hass.devices[id] = { id, area_id: room, name, name_by_user: null };
+    sensor(`switch.${id}`, id, "on");
+    sensor(`sensor.${id}_power`, id, String(watts), {
+      device_class: "power",
+      unit_of_measurement: "W",
+    });
+  }
+  /** Nine quiet hours between 02:00 and 05:00 in Brussels, over three nights. */
+  const nights = (id: string) => ({
+    [id]: [1, 2, 3].flatMap((day) =>
+      [0, 1, 2].map((hour) => {
+        const start = Date.UTC(2026, 9, 21 - day, hour);
+        return { start, end: start + 3_600_000, change: 0.068 };
+      }),
+    ),
+  });
+  function respond(extra: (message: Message) => unknown) {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    hass.callWS = vi.fn().mockImplementation(async (message: Message) => {
+      const result = extra(message);
+      return result === undefined ? original(message) : result;
+    });
+  }
+  beforeEach(() => {
+    config.rooms = [];
+  });
+
+  it("draws a running cycle and active rooms as proportional branches", async () => {
+    plug("washer", "Kitchen", "Washer plug", 1000);
+    plug("pc", "Office", "PC", 185);
+    plug("screens", "Office", "Screens", 35);
+    plug("tv", "Living room", "TV", 92);
+    config.rooms = [
+      {
+        area_id: "Kitchen",
+        entities: [
+          { entity_id: "switch.washer", name: "Washer", display: "cycle" },
+        ],
+      },
+    ];
+    respond((message) =>
+      message.type === "history/history_during_period"
+        ? {
+            "sensor.washer_power": [
+              { s: "1000", lu: now.getTime() / 1000 - 3600 },
+            ],
+          }
+        : undefined,
+    );
+    await mountLive();
+    const svg = flow()!;
+    expect(svg).not.toBeNull();
+    expect(container.textContent).toContain("Live measured flow");
+    expect(container.textContent).toContain("Plugs · €0.40/kWh");
+    const texts = [...svg.querySelectorAll("text")].map(
+      (text) => text.textContent,
+    );
+    expect(texts).toEqual([
+      "Measured",
+      "1,312 W",
+      "Washer · Cycle",
+      "1,000 W",
+      "Running · 1 kWh · €0.40",
+      "Office",
+      "220 W",
+      "PC 185 W · Screens 35 W",
+      "Living room",
+      "92 W",
+      "TV 92 W",
+    ]);
+    const bands = [...svg.querySelectorAll("path")].filter(
+      (path) => path.getAttribute("stroke-opacity") === "0.28",
+    );
+    expect(bands.map((band) => band.parentElement!.getAttribute("stroke"))).toEqual(
+      ["var(--running)", "var(--chart-1)", "var(--chart-2)"],
+    );
+    const widths = bands.map((band) => Number(band.getAttribute("stroke-width")));
+    expect(widths[0]).toBeGreaterThan(widths[1]);
+    expect(widths[1]).toBeGreaterThan(widths[2]);
+    expect(svg.querySelector('[role="button"]')).toBeNull();
+  });
+
+  it("truncates a long room name inside its card", async () => {
+    plug("tv", "A very long living room name that cannot fit", "TV", 92);
+    await mountLive();
+    const name = flow()!.querySelectorAll("text")[2].textContent!;
+    expect(name.endsWith("…")).toBe(true);
+    expect(name.length).toBeLessThan(30);
+  });
+
+  it("shows 0 W without a diagram when no plug draws power", async () => {
+    plug("tv", "Living room", "TV", 0);
+    await mountLive();
+    expect(flow()).toBeNull();
+    expect(container.textContent).toContain("0 W");
+    expect(container.textContent).toContain("No active plug right now");
+    hass.language = "fr";
+    await mountLive();
+    expect(container.textContent).toContain("Flux mesuré en direct");
+    expect(container.textContent).toContain("Aucune prise active en ce moment");
+  });
+
+  it("shows the measured nightly baseload under the flow", async () => {
+    plug("tv", "Living room", "TV", 92);
+    sensor("sensor.tv_energy", "tv", "12", {
+      device_class: "energy",
+      state_class: "total_increasing",
+    });
+    respond((message) =>
+      message.type === "energy/get_prefs"
+        ? { device_consumption: [{ stat_consumption: "sensor.tv_energy" }] }
+        : isBaseload(message)
+          ? nights("sensor.tv_energy")
+          : undefined,
+    );
+    await mountLive();
+    const line = container.querySelector(".tray > :last-child")!;
+    expect(line.textContent).toBe("Measured baseload (2-5 am, 3 d) · 68 W");
+    expect(container.textContent).not.toContain("/kWh");
+    hass.language = "fr";
+    await mountLive();
+    expect(container.textContent).toContain(
+      "Talon mesuré (02h-05h, 3 j) · 68 W",
+    );
+  });
+
+  it("starts from the grid and adds the unmeasured remainder", async () => {
+    plug("tv", "Living room", "TV", 92);
+    sensor("sensor.import", "meter", "4", {
+      device_class: "energy",
+      state_class: "total_increasing",
+    });
+    sensor("sensor.grid_power", "meter", "0.5", {
+      device_class: "power",
+      unit_of_measurement: "kW",
+    });
+    respond((message) =>
+      message.type === "energy/get_prefs"
+        ? {
+            energy_sources: [
+              {
+                type: "grid",
+                stat_energy_from: "sensor.import",
+                number_energy_price: 0.4,
+              },
+            ],
+          }
+        : isBaseload(message)
+          ? nights("sensor.import")
+          : undefined,
+    );
+    await mountLive();
+    expect(container.textContent).toContain("Live flow");
+    expect(container.textContent).toContain("Grid · €0.40/kWh");
+    const texts = [...flow()!.querySelectorAll("text")].map(
+      (text) => text.textContent,
+    );
+    expect(texts).toEqual([
+      "Grid",
+      "500 W",
+      "Living room",
+      "92 W",
+      "TV 92 W",
+      "Standby and unmea…",
+      "408 W",
+      "Grid minus measured plugs",
+    ]);
+    expect(flow()?.getAttribute("aria-label")).toContain(
+      "Standby and unmeasured 408 W",
+    );
+    expect(container.textContent).toContain(
+      "Grid baseload (2-5 am, 3 d) · 68 W · ~€238/yr",
+    );
+    hass.language = "fr";
+    await mountLive();
+    expect(flow()?.getAttribute("aria-label")).toContain(
+      "Veille et non mesuré 408 W",
+    );
+    expect(container.textContent).toMatch(
+      /Talon réseau \(02h-05h, 3 j\) · 68 W · ~238\s€\/an/,
+    );
+  });
+
+  it("keeps the live flow visible with empty Energy prefs and across period switches without refetching baseload", async () => {
+    plug("desk", "Office", "PC", 180);
+    plug("tv", "Living room", "TV", 60);
+    sensor("sensor.desk_energy", "desk", "2", {
+      device_class: "energy",
+      state_class: "total_increasing",
+    });
+    let baseloadCalls = 0;
+    respond((message) => {
+      if (message.type === "energy/get_prefs") return {};
+      if (isBaseload(message)) {
+        baseloadCalls += 1;
+        return nights("sensor.desk_energy");
+      }
+      return undefined;
+    });
+    await mountLive();
+    expect(container.textContent).toContain("Live measured flow");
+    expect(container.textContent).toContain("240 W");
+    expect(container.textContent).toContain(
+      "Measured baseload (2-5 am, 3 d) · 68 W",
+    );
+    // 75% vs 25% shares produce strictly wider ribbon for Office than Living room.
+    const widths = [
+      ...flow()!.querySelectorAll<SVGPathElement>('path[stroke-opacity="0.28"]'),
+    ].map((path) => Number(path.getAttribute("stroke-width")));
+    expect(widths[0]).toBeGreaterThan(widths[1]);
+    const callsBefore = baseloadCalls;
+    const month = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent === "Month")!;
+    await act(async () => month.click());
+    expect(container.textContent).toContain("Live measured flow");
+    expect(baseloadCalls).toBe(callsBefore);
   });
 });

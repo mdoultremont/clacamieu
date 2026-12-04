@@ -271,7 +271,7 @@ export function App({
                   }
                 />
               ) : route.screen === "energy" ? (
-                <Energy hass={hass} />
+                <Energy hass={hass} config={config} now={now} />
               ) : route.screen === "vacuum" ? (
                 <Vacuum
                   hass={hass}
