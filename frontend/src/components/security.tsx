@@ -1,5 +1,6 @@
 import {
   Camera,
+  ChevronDown,
   ChevronRight,
   DoorClosed,
   Droplets,
@@ -14,6 +15,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -26,7 +28,7 @@ import {
   type ActivityTone,
 } from "../activity-view";
 import { navigate } from "../navigation";
-import { Tray } from "./tray";
+import { Tray, trayLine } from "./tray";
 import { messages, type Messages } from "../i18n";
 import { useActivity } from "../use-activity";
 import type { SecuritySensorGroup, SecurityView } from "../security-view";
@@ -74,7 +76,10 @@ export function Security({
   const attention = groups.flatMap(({ key }) =>
     view[key].sensors.filter((sensor) => sensor.active),
   );
-  const offline = view.openings.sensors.filter((sensor) => !sensor.available);
+  // Unavailable sensors of every group fold into one line, and leave theirs.
+  const unavailable = groups.flatMap(({ key }) =>
+    view[key].sensors.filter((sensor) => !sensor.available),
+  );
   return (
     <>
       <header className="flex items-center justify-between gap-2">
@@ -98,7 +103,7 @@ export function Security({
       {view.alarm && (
         <Alarm key={view.alarm.id} alarm={view.alarm} hass={hass} />
       )}
-      {(attention.length > 0 || offline.length > 0) && (
+      {(attention.length > 0 || unavailable.length > 0) && (
         <section
           aria-label={t.securityAttention}
           data-attention
@@ -116,18 +121,28 @@ export function Security({
               onMoreInfo={onMoreInfo}
             />
           )}
-          {offline.length > 0 && (
-            <details className="tray-card px-4">
-              <summary className="min-h-11 cursor-pointer py-3 text-sm">
-                {t.securityUnavailable(offline.length)}
-              </summary>
-              <SensorRows
-                sensors={offline}
-                hass={hass}
-                now={now}
-                onMoreInfo={onMoreInfo}
-              />
-            </details>
+          {unavailable.length > 0 && (
+            <Tray>
+              <details className="group">
+                <summary
+                  className={cn(
+                    trayLine,
+                    "min-h-11 cursor-pointer list-none justify-between [&::-webkit-details-marker]:hidden",
+                  )}
+                >
+                  {t.securityUnavailable(unavailable.length)}
+                  <ChevronRight className="size-4 shrink-0 group-open:hidden" />
+                  <ChevronDown className="hidden size-4 shrink-0 group-open:block" />
+                </summary>
+                <SensorRows
+                  bare
+                  sensors={unavailable}
+                  hass={hass}
+                  now={now}
+                  onMoreInfo={onMoreInfo}
+                />
+              </details>
+            </Tray>
           )}
         </section>
       )}
@@ -156,7 +171,9 @@ export function Security({
             title={title}
             group={{
               ...view[key],
-              sensors: view[key].sensors.filter((sensor) => !sensor.active),
+              sensors: view[key].sensors.filter(
+                (sensor) => !sensor.active && sensor.available,
+              ),
             }}
             icon={icon}
             hass={hass}
@@ -377,8 +394,11 @@ function Activity({
   const logbook = `/logbook?entity_id=${activityEntityIds(hass).join(",")}`;
   const id = useId();
   const [expanded, setExpanded] = useState(false);
+  const all = useMemo(
+    () => (entries ? buildActivity(hass, entries, new Date()) : []),
+    [hass, entries],
+  );
   if (entries === null) return null;
-  const all = buildActivity(hass, entries, new Date());
   const total = all.reduce((count, day) => count + day.events.length, 0);
   // Show the newest events first, and the rest on demand.
   let budget = expanded ? total : collapsedEvents;

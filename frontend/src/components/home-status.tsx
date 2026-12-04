@@ -18,6 +18,7 @@ import type { HassLike, HomeData, Tone } from "../types";
 import { useEnergyToday } from "../use-energy-today";
 import type { homeVacuumSummary } from "../home-vacuum-summary";
 import { RouteLink } from "./route-link";
+import { PartsLine } from "./parts-line";
 import { Tray } from "./tray";
 
 export const toneClass: Record<Tone, string> = {
@@ -70,20 +71,7 @@ function StatusCard({
             ) : (
               Array.isArray(description) &&
               description.length > 0 && (
-                // Each part leads with its separator, and the negative margin
-                // pushes the one that starts a line out of sight.
-                <div className="overflow-hidden text-sm text-muted-foreground">
-                  <p className="-ml-3.5 flex flex-wrap">
-                    {description.map((part, index) => (
-                      <span key={index} className="flex max-w-full min-w-0">
-                        <span className="w-3.5 shrink-0 text-center whitespace-pre">
-                          {index > 0 && " · "}
-                        </span>
-                        <span className="truncate">{part}</span>
-                      </span>
-                    ))}
-                  </p>
-                </div>
+                <PartsLine parts={description} />
               )
             )}
           </div>

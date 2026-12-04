@@ -31,7 +31,7 @@ import { parseDashboardConfig } from "./dashboard-config";
 import { pruneMissingFloorplanAreas } from "./floorplan-limits";
 import { buildHomeView } from "./home-view";
 import { buildRoomLighting, lightingControllers } from "./room-lighting";
-import { messages } from "./i18n";
+import { browserLanguage, hasLocale, loadLocale, messages } from "./i18n";
 import type { ClacamieuPanel, PanelStore } from "./panel";
 import type { DashboardConfig, ServiceAction } from "./types";
 
@@ -39,9 +39,9 @@ const loadRoom = () =>
   import("./components/room").then((module) => ({
     default: module.RoomScreen,
   }));
-const Rooms = lazy(() =>
-  import("./components/rooms").then((module) => ({ default: module.Rooms })),
-);
+const loadRooms = () =>
+  import("./components/rooms").then((module) => ({ default: module.Rooms }));
+const Rooms = lazy(loadRooms);
 const Room = lazy(loadRoom);
 
 const loadSecurity = () =>
@@ -50,11 +50,11 @@ const loadSecurity = () =>
   }));
 const Security = lazy(loadSecurity);
 
-const More = lazy(() =>
+const loadMore = () =>
   import("./components/more").then((module) => ({
     default: module.MoreScreen,
-  })),
-);
+  }));
+const More = lazy(loadMore);
 
 const toastMs = 6000;
 
@@ -70,9 +70,9 @@ const Floorplan = lazy(() =>
   })),
 );
 
-const Energy = lazy(() =>
-  import("./components/energy").then((module) => ({ default: module.Energy })),
-);
+const loadEnergy = () =>
+  import("./components/energy").then((module) => ({ default: module.Energy }));
+const Energy = lazy(loadEnergy);
 
 const Vacuum = lazy(() =>
   import("./components/vacuum").then((module) => ({ default: module.Vacuum })),
@@ -94,7 +94,32 @@ const System = lazy(() =>
   import("./components/system").then((module) => ({ default: module.System })),
 );
 
-export function App({
+/** Maison, once the language it shows has downloaded. */
+export function App(props: { store: PanelStore; host: ClacamieuPanel }) {
+  const language = useSyncExternalStore(
+    props.store.subscribe,
+    () => props.store.get().hass?.language ?? browserLanguage(),
+  );
+  const [, setLoaded] = useState(0);
+  const [failure, setFailure] = useState<unknown>(null);
+  const ready = hasLocale(language);
+  useEffect(() => {
+    if (ready) return;
+    let current = true;
+    loadLocale(language).then(
+      () => current && setLoaded((count) => count + 1),
+      (reason: unknown) => current && setFailure(reason),
+    );
+    return () => {
+      current = false;
+    };
+  }, [language, ready]);
+  // The error screen offers a reload, which fetches the language again.
+  if (failure) throw failure;
+  return ready ? <Maison {...props} /> : null;
+}
+
+function Maison({
   store,
   host,
 }: {
@@ -139,7 +164,7 @@ export function App({
   const configRef = useRef(config);
   configRef.current = config;
   const editing = route.screen === "configuration";
-  const t = messages(hass?.language ?? navigator.language);
+  const t = messages(hass?.language ?? browserLanguage());
   const path = panelRoute?.path ?? "";
   // Where each screen was scrolled to, so Back returns to the same place.
   const scrollPositions = useRef(new Map<string, number>());
@@ -195,10 +220,16 @@ export function App({
     return () => window.clearTimeout(timer);
   }, [error, toastStays]);
   useEffect(() => {
-    // Rooms and Security are a tap away; fetch them once Home has settled.
+    // Every tab is a tap away; fetch them once the first screen has settled.
     const timer = window.setTimeout(() => {
-      void loadRoom().catch(() => {});
-      void loadSecurity().catch(() => {});
+      for (const load of [
+        loadRoom,
+        loadSecurity,
+        loadRooms,
+        loadEnergy,
+        loadMore,
+      ])
+        void load().catch(() => {});
     }, 2000);
     return () => window.clearTimeout(timer);
   }, []);

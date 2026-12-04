@@ -49,6 +49,7 @@ import {
 import { areaIcon } from "./area-icon";
 import { BackLink } from "./back-link";
 import { toneClass } from "./home-status";
+import { PartsLine } from "./parts-line";
 import { Tray } from "./tray";
 import {
   AlertDialog,
@@ -127,14 +128,23 @@ export function Vacuum({
   // The integration shows the new sequence at once but sends it to the robot
   // through a queue, while the clean goes out directly, so the clean waits for
   // the write to leave the queue. A rejected write is only logged there.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const confirmOrder = async (ids: number[]) => {
     setConfirming(true);
     await new Promise((resolve) => window.setTimeout(resolve, 3_000));
-    setConfirming(false);
+    // The clean still goes out after leaving the page; only the page's own
+    // state stays untouched.
+    if (mounted.current) setConfirming(false);
     const sequence =
       view && latest.current.states[view.id]?.attributes.cleaning_sequence;
     if (Array.isArray(sequence) && followsOrder(sequence, ids)) return true;
-    setOrderError(true);
+    if (mounted.current) setOrderError(true);
     return false;
   };
   const ranks = new Map(chosen.map((room, index) => [room.id, index + 1]));
@@ -297,9 +307,7 @@ export function Vacuum({
                       <p className="truncate font-medium">
                         {view.station.ready ? t.stationReady : t.stationCheck}
                       </p>
-                      <p className="line-clamp-2 text-sm text-pretty text-muted-foreground">
-                        {view.station.parts}
-                      </p>
+                      <PartsLine parts={view.station.parts} />
                     </div>
                   </div>
                 </Tray>
@@ -492,8 +500,9 @@ function StatusTray({
         key={action.service}
         variant="outline"
         size="icon"
-        className="size-11"
+        className="size-11 shrink-0"
         aria-label={action.label}
+        title={action.label}
         disabled={isBusy(view.id) || !view.available}
         onClick={() => onAction(action)}
       >
@@ -501,6 +510,12 @@ function StatusTray({
       </Button>
     );
   };
+  // At the base, the battery and the last clean each read whole.
+  const parts = view.underway
+    ? []
+    : [view.battery, view.lastCleaned && t.lastCleaned(view.lastCleaned)].filter(
+        (part): part is string => !!part,
+      );
   return (
     <Tray alert={view.error && <span className="truncate">{view.error}</span>}>
       <div className="tray-card space-y-3 p-4">
@@ -515,25 +530,16 @@ function StatusTray({
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{view.state}</p>
-            {view.details && (
-              <p className="line-clamp-2 text-sm text-pretty text-muted-foreground tabular-nums">
-                {view.details}
-              </p>
+            {parts.length > 0 ? (
+              <PartsLine parts={parts} className="tabular-nums" />
+            ) : (
+              view.details && (
+                <p className="line-clamp-2 text-sm text-pretty text-muted-foreground tabular-nums">
+                  {view.details}
+                </p>
+              )
             )}
           </div>
-          {quick && (
-            <Button
-              size="icon"
-              className="size-11 shrink-0"
-              aria-label={quick.label}
-              title={quick.label}
-              disabled={isBusy(quick.entityId) || isBusy(view.id)}
-              onClick={() => onAction(quick)}
-            >
-              <Play />
-            </Button>
-          )}
-          {!view.underway && view.controls.map(control)}
         </div>
         {view.progress !== null && (
           <div className="space-y-1.5">
@@ -548,8 +554,23 @@ function StatusTray({
             </p>
           </div>
         )}
-        {view.underway && view.controls.length > 0 && (
-          <div className="flex gap-2">{view.controls.map(control)}</div>
+        {/* The actions take their own row, so the status keeps the full width. */}
+        {(quick || view.controls.length > 0) && (
+          <div className="flex gap-2">
+            {quick && (
+              <Button
+                className="h-11 min-w-0 flex-1"
+                aria-label={quick.label}
+                title={quick.label}
+                disabled={isBusy(quick.entityId) || isBusy(view.id)}
+                onClick={() => onAction(quick)}
+              >
+                <Play />
+                <span className="truncate">{quick.label}</span>
+              </Button>
+            )}
+            {view.controls.map(control)}
+          </div>
         )}
       </div>
     </Tray>

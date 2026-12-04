@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { cn } from "cn";
-import { messages } from "../i18n";
+import { crashMessages } from "../i18n";
 import { Button } from "./ui/button";
 
 /** Whether a screen's code failed to download, in each browser's wording. */
@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<
 
   render() {
     if (!this.state.failed) return this.props.children;
-    const t = messages(this.props.language());
+    const t = crashMessages(this.props.language());
     const { chunk } = this.state;
     return (
       <div

@@ -78,6 +78,22 @@ describe("panel lifecycle and screens", () => {
     frame.mock.calls[0][0](0);
     expect(panel.store.get().hass).toBe(latest);
   });
+  it("cancels a pending frame when it leaves the page, keeping the latest hass", async () => {
+    const panel = await mount(fixture());
+    const frame = vi.fn<Window["requestAnimationFrame"]>().mockReturnValue(7);
+    const cancel = vi.fn<Window["cancelAnimationFrame"]>();
+    vi.stubGlobal("requestAnimationFrame", frame);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const latest = { ...fixture(), language: "fr" };
+    panel.hass = latest;
+    expect(frame).toHaveBeenCalledTimes(1);
+    await act(async () => panel.remove());
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(7);
+    expect(panel.store.get().hass).toBe(latest);
+    // The next tick asks for a frame of its own.
+    panel.hass = { ...latest };
+    expect(frame).toHaveBeenCalledTimes(2);
+  });
   it("accepts properties before connection and falls back to all rooms when config fails", async () => {
     const panel = await mount(fixture());
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toContain(

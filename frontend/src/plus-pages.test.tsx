@@ -101,9 +101,21 @@ it("cleans the chosen rooms through the shared action path and shows its inline 
       element.textContent?.includes(text),
     )!;
   expect(shadow.textContent).toContain("Tap rooms to choose them");
-  // The status line may take a second row, so nothing cuts it mid-word.
-  const status = shadow.querySelector(".tray-card p.tabular-nums")!;
-  expect(status.className).toContain("line-clamp-2");
+  // The status has the card's width: its actions sit on their own row, and
+  // its parts wrap whole.
+  const status = shadow.querySelector(".tray-card .tabular-nums")!;
+  expect(status.textContent).toBe("Battery 100 %");
+  expect(status.querySelector("p")!.className).toContain("flex-wrap");
+  const actions = shadow.querySelector<HTMLButtonElement>(
+    '.tray-card button[aria-label="Clean everything"]',
+  )!.parentElement!;
+  expect(actions.contains(status)).toBe(false);
+  expect(actions.previousElementSibling!.contains(status)).toBe(true);
+  expect(actions.querySelector("button")!.textContent).toBe(
+    "Clean everything",
+  );
+  for (const action of actions.querySelectorAll("button"))
+    expect(action.className).toMatch(/\b(h|size)-11\b/);
   expect(button("Clean everything")).toBeDefined();
   await act(async () => {
     button("Study").click();

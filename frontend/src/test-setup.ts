@@ -1,3 +1,5 @@
+import { loadLocale } from "./i18n";
+
 // jsdom has no layout, so observers never fire.
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -16,3 +18,6 @@ globalThis.IntersectionObserver ??= class {
   }
   disconnect() {}
 } as unknown as typeof IntersectionObserver;
+
+// The panel downloads its language before it renders; tests have both.
+await Promise.all([loadLocale("en"), loadLocale("fr")]);

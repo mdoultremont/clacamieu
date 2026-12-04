@@ -361,9 +361,18 @@ describe("device marks beside the readings", () => {
   it("drops the battery level before it cuts the CO₂ reading", () => {
     expect(fitMarkDetail([true], [82], 140, marks)).toBe("count");
   });
-  it("falls back to icons alone on a narrower tile", () => {
+  it("falls back to icons on a narrower tile, and to the narrowest form", () => {
     expect(fitMarkDetail([true], [82], 125, marks)).toBe("icons");
-    expect(fitMarkDetail([true], [82], 60, marks)).toBe("icons");
+    expect(fitMarkDetail([true], [82], 60, marks)).toBe("bare");
+  });
+  it("drops a critical battery level before it cuts the CO₂ reading", () => {
+    // Living on a 390 px phone: 80 px of CO₂, a 12 px gap, a 153 px line.
+    const forms = [80, 70, 66, 38];
+    expect(fitMarkDetail([true], [80], 153, forms, 12)).toBe("bare");
+    expect(fitMarkDetail([true], [80], 158, forms, 12)).toBe("icons");
+  });
+  it("counts the gap only beside marks", () => {
+    expect(fitMarkDetail([true], [80], 80, [0, 0, 0, 0], 12)).toBe("full");
   });
   it("makes room for the alert, not for the reading before it", () => {
     expect(fitMarkDetail([false, true], [30, 82], 140, marks)).toBe("count");

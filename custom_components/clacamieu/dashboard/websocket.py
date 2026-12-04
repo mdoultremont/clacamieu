@@ -318,7 +318,55 @@ def ws_get_config(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Dashboard not set up"
         )
         return
-    connection.send_result(msg["id"], runtime.config.as_dict())
+    config = runtime.config.as_dict()
+    if not connection.user.is_admin:
+        permissions = connection.user.permissions
+        config = _readable_config(
+            config,
+            lambda entity_id: permissions.check_entity(entity_id, POLICY_READ),
+        )
+    connection.send_result(msg["id"], config)
+
+
+ROOM_SENSOR_KEYS = ("temperature_entity_id", "humidity_entity_id", "co2_entity_id")
+
+
+def _readable_config(
+    config: dict[str, Any], can_read: Callable[[str], bool]
+) -> dict[str, Any]:
+    """Drop every entity a restricted user cannot read from a settings copy.
+
+    The settings name entities Home Assistant otherwise hides from that user.
+    A card of one hidden entity goes with it, and a hidden sensor override
+    leaves its room on automatic detection.
+    """
+    if (cards := config.get(CONF_HOME_CARDS)) is not None:
+        config[CONF_HOME_CARDS] = [
+            (
+                {**card, "entity_ids": list(filter(can_read, card["entity_ids"]))}
+                if "entity_ids" in card
+                else card
+            )
+            for card in cards
+            if "entity_id" not in card or can_read(card["entity_id"])
+        ]
+    for room in config.get(CONF_ROOMS) or []:
+        if "entities" in room:
+            room["entities"] = [
+                entity for entity in room["entities"] if can_read(entity["entity_id"])
+            ]
+        for key in ROOM_SENSOR_KEYS:
+            if room.get(key) is not None and not can_read(room[key]):
+                del room[key]
+    if (security := config.get(CONF_SECURITY)) is not None:
+        security["hidden_entity_ids"] = list(
+            filter(can_read, security["hidden_entity_ids"])
+        )
+    for floor in (config.get(CONF_FLOORPLAN) or {}).get("floors", []):
+        floor["markers"] = [
+            marker for marker in floor["markers"] if can_read(marker["entity_id"])
+        ]
+    return config
 
 
 @websocket_api.websocket_command(

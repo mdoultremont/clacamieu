@@ -12,6 +12,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -88,6 +89,12 @@ export function Floorplan({
   const [draft, setDraft] = useState<FloorplanConfig | null>(null);
   const [floorId, setFloorId] = useState<string | null>(null);
   const [layer, setLayer] = useState<FloorplanLayer>("lights");
+  const editing = Boolean(draft && onSave);
+  // The editor derives its own view from the draft.
+  const view = useMemo(
+    () => (editing ? null : buildFloorplanView(hass, config, controllers)),
+    [editing, hass, config, controllers],
+  );
   if (draft && onSave)
     return (
       <Suspense fallback={<div role="status">{t.loading}</div>}>
@@ -105,7 +112,7 @@ export function Floorplan({
         />
       </Suspense>
     );
-  const view = buildFloorplanView(hass, config, controllers);
+  if (!view) return null;
   const floor =
     view.floors.find((entry) => entry.id === floorId) ?? view.floors[0];
   return (
@@ -167,7 +174,7 @@ export function Floorplan({
                   <SegmentedItem
                     key={entry.id}
                     value={entry.id}
-                    className="min-h-9 flex-none"
+                    className="min-h-11 flex-none"
                   >
                     {entry.name}
                   </SegmentedItem>
@@ -184,7 +191,7 @@ export function Floorplan({
                 <SegmentedItem
                   key={value}
                   value={value}
-                  className="min-h-9 flex-none"
+                  className="min-h-11 flex-none"
                 >
                   {t.floorplanLayers[value]}
                 </SegmentedItem>

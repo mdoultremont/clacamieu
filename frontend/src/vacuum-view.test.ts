@@ -440,7 +440,7 @@ describe("vacuum view", () => {
     const { hass } = fixture();
     expect(buildVacuumView(hass, config)!.station).toEqual({
       ready: true,
-      parts: "Dust bag · Clean water · Dirty water · Detergent",
+      parts: ["Dust bag", "Clean water", "Dirty water", "Detergent"],
       alert: null,
       info: "Frequent auto-empty · Hot water",
     });

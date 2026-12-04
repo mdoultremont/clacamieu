@@ -1,6 +1,7 @@
 """Tests for the Maison dashboard panel and its settings."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -24,6 +25,7 @@ from custom_components.clacamieu.const import (
     CONFIGURATION_TYPE_DASHBOARD,
     DOMAIN,
 )
+from custom_components.clacamieu.dashboard import panel as dashboard_panel
 from custom_components.clacamieu.dashboard.runtime import (
     MAX_CYCLE_DISMISSALS,
     DashboardRuntime,
@@ -168,6 +170,30 @@ async def test_panel_handles_the_safe_area_when_home_assistant_allows_it(
     await _setup_dashboard(hass)
 
     assert calls == [True]
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_setup_survives_a_missing_bundle(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A partial install logs a warning and skips the panel, without failing."""
+    dist = tmp_path / "dist"
+    monkeypatch.setattr(dashboard_panel, "DIST_PATH", dist)
+
+    entry = await _setup_dashboard(hass)
+
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert _panel(hass) is None
+    assert f"{dist / 'main.js'} is missing" in caplog.text
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    # Once the bundle is back, a reload adds the panel.
+    dist.mkdir()
+    (dist / "main.js").write_text("")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert _panel(hass) is not None
 
 
 async def test_unload_removes_the_panel_and_reload_restores_it(
@@ -1227,6 +1253,116 @@ async def test_cycles_keep_to_the_entities_a_user_can_read(
     assert everything["result"] == {
         "dismissed": {"switch.washer": ended, "switch.dryer": ended}
     }
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_settings_keep_to_the_entities_a_user_can_read(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_user: MockUser,
+    hass_read_only_access_token: str,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """A restricted user's settings name no entity that user cannot read."""
+    kitchen = area_registry.async_get_or_create("Kitchen")
+    bedroom = area_registry.async_get_or_create("Bedroom")
+    await _setup_dashboard(hass)
+    floorplan = _floorplan(kitchen.id)
+    floorplan["floors"][0]["markers"] = [
+        {"entity_id": "light.open", "x": 1, "y": 1},
+        {"entity_id": "light.secret", "x": 2, "y": 2},
+    ]
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": [
+                {"id": "summary", "type": "summary"},
+                {"id": "alarm", "type": "alarm", "entity_id": "alarm_control_panel.a"},
+                {"id": "robot", "type": "vacuum", "entity_id": "vacuum.open"},
+                {
+                    "id": "devices",
+                    "type": "entities",
+                    "title": "Devices",
+                    "entity_ids": ["switch.secret", "switch.open"],
+                },
+            ],
+            "rooms": [
+                {
+                    "area_id": kitchen.id,
+                    "temperature_entity_id": "sensor.secret_temperature",
+                    "humidity_entity_id": None,
+                    "co2_entity_id": "sensor.open_co2",
+                    "entities": [
+                        {"entity_id": "switch.secret", "display": "cycle"},
+                        {"entity_id": "switch.open", "display": "power"},
+                    ],
+                },
+                {"area_id": bedroom.id, "hidden": True},
+            ],
+            "security": {
+                "hidden_entity_ids": ["binary_sensor.secret", "binary_sensor.open"]
+            },
+            "floorplan": floorplan,
+        },
+    )
+    assert saved["success"]
+    hass_read_only_user.mock_policy(
+        {
+            "entities": {
+                "entity_ids": {
+                    entity_id: {"read": True}
+                    for entity_id in (
+                        "vacuum.open",
+                        "switch.open",
+                        "sensor.open_co2",
+                        "binary_sensor.open",
+                        "light.open",
+                    )
+                }
+            }
+        }
+    )
+
+    restricted = await _ws(
+        hass,
+        hass_ws_client,
+        {"type": "clacamieu/dashboard/config"},
+        hass_read_only_access_token,
+    )
+
+    result = restricted["result"]
+    assert result["revision"] == saved["result"]["revision"]
+    assert result["home_cards"] == [
+        {"id": "summary", "type": "summary"},
+        {"id": "robot", "type": "vacuum", "entity_id": "vacuum.open"},
+        {
+            "id": "devices",
+            "type": "entities",
+            "title": "Devices",
+            "entity_ids": ["switch.open"],
+        },
+    ]
+    assert result["rooms"] == [
+        {
+            "area_id": kitchen.id,
+            "humidity_entity_id": None,
+            "co2_entity_id": "sensor.open_co2",
+            "entities": [{"entity_id": "switch.open", "display": "power"}],
+        },
+        {"area_id": bedroom.id, "hidden": True},
+    ]
+    assert result["security"] == {"hidden_entity_ids": ["binary_sensor.open"]}
+    assert result["floorplan"]["floors"][0]["markers"] == [
+        {"entity_id": "light.open", "x": 1.0, "y": 1.0}
+    ]
+    assert result["floorplan"]["floors"][0]["rooms"] == floorplan["floors"][0]["rooms"]
+    assert "secret" not in str(result)
+    # An admin still reads everything, and the stored settings are untouched.
+    everything = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert everything["result"] == saved["result"]
+    assert "light.secret" in str(everything["result"])
 
 
 async def test_cycle_dismissals_drop_the_oldest_past_the_cap(

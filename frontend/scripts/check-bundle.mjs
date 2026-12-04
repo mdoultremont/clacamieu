@@ -69,9 +69,23 @@ const eagerTotal = [...eager.values()].reduce((sum, size) => sum + size, 0);
 const eagerList = [...eager]
   .map(([file, size]) => `${relative(directory, file)} ${size}`)
   .join(", ");
+// The panel also downloads one language before it renders, and only one.
+const languages = readdirSync(join(directory, "assets"))
+  .filter((name) => /^(en|fr)-[\w-]+\.js$/.test(name))
+  .map((name) => join(directory, "assets", name));
+assert.equal(languages.length, 2, "Expected one chunk per language");
+for (const file of languages)
+  assert(
+    !eager.has(file),
+    `${relative(directory, file)} is in the initial load`,
+  );
+const language = Math.max(
+  ...languages.map((file) => gzipSync(readFileSync(file)).length),
+);
+const firstRender = eagerTotal + language;
 assert(
-  eagerTotal <= 130_000,
-  `Initial load exceeds 130 kB gzipped: ${eagerTotal} bytes (${eagerList})`,
+  firstRender <= 130_000,
+  `Initial load exceeds 130 kB gzipped: ${firstRender} bytes with the larger language (${eagerList}, language ${language})`,
 );
 // A string each editor-only library ships in its JavaScript.
 for (const [library, marker] of [
@@ -97,5 +111,5 @@ const fonts = styles.flatMap((script) =>
 assert(fonts.length > 0);
 assert(fonts.every((url) => url.startsWith("/clacamieu_static/assets/")));
 console.log(
-  `main.js: ${main.length} bytes, ${compressed} bytes gzipped; initial load: ${eagerTotal} bytes gzipped across ${eager.size} scripts (${eagerList}); checked ${scripts.length} scripts`,
+  `main.js: ${main.length} bytes, ${compressed} bytes gzipped; initial load: ${eagerTotal} bytes gzipped across ${eager.size} scripts (${eagerList}), ${firstRender} bytes with the larger language (${language}); checked ${scripts.length} scripts`,
 );

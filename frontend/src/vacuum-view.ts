@@ -9,7 +9,7 @@ import {
 } from "./vacuum-summary-data";
 import type { HistoryPoint } from "./climate-trend";
 import { numeric } from "./home-view";
-import { en, messages, translatedState } from "./i18n";
+import { messages, translatedState, type Messages } from "./i18n";
 import {
   vacuumSections,
   type DashboardConfig,
@@ -162,7 +162,8 @@ export interface VacuumView {
   };
   station: {
     ready: boolean;
-    parts: string;
+    /** What the station holds, such as its dust bag and water tanks. */
+    parts: string[];
     alert: string | null;
     info: string | null;
   } | null;
@@ -709,7 +710,7 @@ export function vacuumSectionOrder(
   return [...new Set([...(config?.sections ?? []), ...vacuumSections])];
 }
 
-type PartKey = keyof typeof en.vacuumParts;
+type PartKey = keyof Messages["vacuumParts"];
 
 function maintenance(
   siblings: HassEntity[],

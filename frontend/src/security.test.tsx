@@ -125,6 +125,8 @@ describe("security controls", () => {
     expect(attention.querySelector("details")?.textContent).toContain(
       "Garage door",
     );
+    // The unavailable door shows once, in the fold, and not under Openings.
+    expect(container.textContent!.split("Garage door")).toHaveLength(2);
     const name = [...attention.querySelectorAll("span")].find(
       (span) => span.textContent === "Bedroom right-hand window",
     )!;
@@ -139,6 +141,44 @@ describe("security controls", () => {
     )!;
     expect(openings.textContent).toContain("Office window");
     expect(openings.textContent).toContain("1 open");
+  });
+  it("folds the unavailable sensors of every group into one styled line", async () => {
+    const hass = fixture();
+    for (const [id, name, deviceClass, state] of [
+      ["binary_sensor.garage", "Garage door", "door", "unavailable"],
+      ["binary_sensor.sink", "Sink leak", "moisture", "unknown"],
+      ["binary_sensor.smoke", "Hall smoke", "smoke", "unavailable"],
+      ["binary_sensor.bath", "Bath leak", "moisture", "off"],
+    ])
+      hass.states[id] = {
+        entity_id: id,
+        state,
+        attributes: { friendly_name: name, device_class: deviceClass },
+        last_changed: "2026-10-21T15:00:00Z",
+        last_updated: "2026-10-21T15:00:00Z",
+        context: { id: "test", parent_id: null, user_id: null },
+      };
+    await mount(hass);
+    const fold = container.querySelector("[data-attention] details")!;
+    const summary = fold.querySelector("summary")!;
+    expect(summary.textContent).toBe("3 unavailable");
+    // The browser's triangle gives way to the chevrons of the room page.
+    expect(summary.className).toContain("list-none");
+    expect(summary.querySelectorAll("svg")).toHaveLength(2);
+    expect(fold.parentElement!.className).toContain("tray");
+    expect(fold.closest(".tray-card")).toBeNull();
+    // One card of rows inside the tray, never a card inside a card.
+    expect(fold.querySelectorAll(".tray-card")).toHaveLength(1);
+    expect(fold.querySelector(".tray-card .tray-card")).toBeNull();
+    for (const name of ["Garage door", "Sink leak", "Hall smoke"]) {
+      expect(fold.textContent).toContain(name);
+      expect(container.textContent!.split(name)).toHaveLength(2);
+    }
+    const leaks = [...container.querySelectorAll("section")].find(
+      (section) => section.querySelector("h2")?.textContent === "Water leaks",
+    )!;
+    expect(leaks.textContent).toContain("Bath leak");
+    expect(leaks.textContent).not.toContain("Sink leak");
   });
   it("shows no attention section while everything is closed", async () => {
     await mount(fixture());

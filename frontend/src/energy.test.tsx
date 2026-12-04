@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Energy } from "./components/energy";
+import { ConsumptionChart, Energy } from "./components/energy";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
 
 (
@@ -350,6 +350,112 @@ describe("energy screen and loading", () => {
     expect(
       container.querySelector('[aria-live="polite"]')?.textContent,
     ).toContain("No data");
+  });
+  it("says once that the period has nothing recorded yet, in place of the totals and the chart", async () => {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    vi.mocked(hass.callWS).mockImplementation(async (message) =>
+      message.type === "recorder/statistics_during_period"
+        ? {}
+        : original(message),
+    );
+    await mount();
+    const card = container.querySelector("[data-energy-nothing]")!;
+    expect(card.querySelector("h2")?.textContent).toBe(
+      "No consumption recorded yet today",
+    );
+    expect(container.querySelector("[data-chart-unit]")).toBeNull();
+    expect(container.textContent).not.toContain("Change");
+    // It sits right under the period selector.
+    expect(
+      container.querySelector('[aria-label="Consumption period"]')!
+        .nextElementSibling!.contains(card),
+    ).toBe(true);
+    hass.language = "fr";
+    await mount();
+    expect(container.querySelector("[data-energy-nothing]")?.textContent).toBe(
+      "Aucune consommation enregistrée aujourd’hui pour l’instant" +
+        "Les totaux et le graphique apparaîtront dès le premier relevé enregistré.",
+    );
+  });
+  it("keeps the comparison card when only the previous period is missing", async () => {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    // Today starts at 22:00 UTC the day before in Brussels.
+    const today = Date.parse("2026-10-20T22:00:00Z");
+    vi.mocked(hass.callWS).mockImplementation(async (message) =>
+      message.type === "recorder/statistics_during_period" &&
+      Date.parse(String(message.start_time)) < today
+        ? {}
+        : original(message),
+    );
+    await mount();
+    expect(container.querySelector("[data-energy-nothing]")).toBeNull();
+    expect(container.querySelector("[data-chart-unit]")).not.toBeNull();
+    const change = [...container.querySelectorAll("h2")]
+      .find((heading) => heading.textContent === "Change")!
+      .parentElement!.querySelector("p")!;
+    expect(change.getAttribute("aria-label")).toBe("No data");
+  });
+  it("scrubs the bars with a dragged pointer", async () => {
+    await mount();
+    const chart = container
+      .querySelector("[data-chart-unit]")!
+      .closest("section")!
+      .querySelector("svg")!;
+    const bars = chart.querySelectorAll('[role="button"]');
+    // A 360 px chart: the bars start 42 px in and share the next 314 px.
+    chart.getBoundingClientRect = () =>
+      ({ left: 10, width: 360 }) as DOMRect;
+    const step = 314 / bars.length;
+    const pointer = (type: string, bar: number, init: MouseEventInit = {}) =>
+      act(async () =>
+        chart.dispatchEvent(
+          new MouseEvent(type, {
+            bubbles: true,
+            clientX: 10 + 42 + step * (bar + 0.5),
+            ...init,
+          }),
+        ),
+      );
+    const pressed = () =>
+      [...bars].findIndex(
+        (bar) => bar.getAttribute("aria-pressed") === "true",
+      );
+    await pointer("pointerdown", 3);
+    expect(pressed()).toBe(3);
+    await pointer("pointermove", 7);
+    expect(pressed()).toBe(7);
+    // Past either end, the nearest bar stays selected.
+    await pointer("pointermove", bars.length + 4);
+    expect(pressed()).toBe(bars.length - 1);
+    await pointer("pointermove", -9);
+    expect(pressed()).toBe(0);
+  });
+  it("centers the empty label on the measured plot", async () => {
+    const width = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 300 } as DOMRect);
+    await act(async () =>
+      root.render(
+        <ConsumptionChart
+          language="en"
+          summary="Consumption"
+          buckets={[0, 1].map((hour) => ({
+            start: hour,
+            end: hour + 1,
+            label: String(hour),
+            description: `${hour}:00`,
+            kwh: null,
+            current: false,
+          }))}
+        />,
+      ),
+    );
+    width.mockRestore();
+    const label = [...container.querySelectorAll("svg text")].find(
+      (text) => text.textContent === "No data",
+    )!;
+    // The plot runs from 42 px to 4 px short of the 300 px width.
+    expect(label.getAttribute("x")).toBe("169");
   });
   it("ignores a response that arrives after leaving the screen", async () => {
     let resolve!: (value: unknown) => void;

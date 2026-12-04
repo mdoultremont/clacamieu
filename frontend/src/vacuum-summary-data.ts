@@ -1,6 +1,6 @@
 import { hassIndex } from "./hass-index";
 import { numeric } from "./home-view";
-import { en, locale, messages, numberFormat } from "./i18n";
+import { locale, messages, numberFormat, type Messages } from "./i18n";
 import type { DashboardConfig, HassLike, HassEntity } from "./types";
 import type { VacuumView, VacuumRoom } from "./vacuum-view";
 
@@ -61,7 +61,7 @@ export function vacuumReadings(
   return { roomSensor, currentRoom, progress, lastCleaned: lastCleanedAt };
 }
 
-type PartKey = keyof typeof en.vacuumParts;
+type PartKey = keyof Messages["vacuumParts"];
 
 // Dreame names each consumable by the key its maintenance sensor lists and
 // its reset button uses; some percentage sensors add a qualifier to that key.
@@ -175,7 +175,7 @@ export function station(
     .join(" · ");
   return {
     ready: !problems.length,
-    parts: present.map(([, part]) => t.stationParts[part]).join(" · "),
+    parts: present.map(([, part]) => t.stationParts[part]),
     alert: problems.length ? problems.join(" · ") : null,
     info: info || null,
   };

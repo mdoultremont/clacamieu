@@ -6,7 +6,8 @@ import {
 } from "./home-view";
 import { parseDashboardConfig } from "./dashboard-config";
 import { vacuumSectionOrder } from "./vacuum-view";
-import { en, fr } from "./i18n";
+import { en } from "./locales/en";
+import { fr } from "./locales/fr";
 import type { HassEntity, HassLike, HomeData } from "./types";
 
 const now = new Date(2026, 9, 21, 18, 0);

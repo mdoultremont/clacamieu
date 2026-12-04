@@ -1,5 +1,6 @@
 import {
   Fragment,
+  type PointerEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -57,10 +58,20 @@ export function Energy({
   const prefs = state.status === "ready" ? state.prefs : lastPrefs.current;
   const fallbackNow = useMemo(() => new Date(), []);
   const liveNow = now ?? (state.status === "ready" ? state.now : fallbackNow);
-  const visiblePlugs = visiblePlugReadings(hass, config);
-  const cycles = useCycles(hass, cycleAppliances(hass, config), liveNow);
+  const visiblePlugs = useMemo(
+    () => visiblePlugReadings(hass, config),
+    [hass, config],
+  );
+  const appliances = useMemo(
+    () => cycleAppliances(hass, config),
+    [hass, config],
+  );
+  const cycles = useCycles(hass, appliances, liveNow);
   const baseload = useNightlyBaseload(hass, prefs, visiblePlugs);
-  const live = buildEnergyLiveView(hass, config, prefs, cycles, baseload);
+  const live = useMemo(
+    () => buildEnergyLiveView(hass, config, prefs, cycles, baseload),
+    [hass, config, prefs, cycles, baseload],
+  );
   const showLive =
     state.status === "ready" ||
     visiblePlugs.length > 0 ||
@@ -71,10 +82,19 @@ export function Energy({
   const loading =
     state.status === "loading" ||
     (state.status === "ready" && state.period !== period);
-  const view =
-    state.status === "ready" && !loading
-      ? buildEnergyView(state.prefs, state.statistics, hass, period, state.now)
-      : null;
+  const view = useMemo(
+    () =>
+      state.status === "ready" && !loading
+        ? buildEnergyView(
+            state.prefs,
+            state.statistics,
+            hass,
+            period,
+            state.now,
+          )
+        : null,
+    [state, loading, hass, period],
+  );
   // While another period loads, the last one stays in place, dimmed, so the
   // page keeps its height and the totals don't blink out.
   const lastShown = useRef<{ view: EnergyView; period: EnergyPeriod } | null>(
@@ -115,12 +135,25 @@ export function Energy({
           </Segmented>
           {shown && (
             <div data-energy-period={shown.period} className={dimmed}>
-              <EnergyTotals
-                view={shown.view}
-                period={shown.period}
-                currency={energyCurrency(hass)}
-                language={hass.language}
-              />
+              {shown.view.kwh === null ? (
+                <Tray>
+                  <div data-energy-nothing className="tray-card px-4 py-3">
+                    <h2 className="font-medium">
+                      {t.energyNothingYet[shown.period]}
+                    </h2>
+                    <p className="text-sm text-pretty text-muted-foreground">
+                      {t.energyNothingYetDetail}
+                    </p>
+                  </div>
+                </Tray>
+              ) : (
+                <EnergyTotals
+                  view={shown.view}
+                  period={shown.period}
+                  currency={energyCurrency(hass)}
+                  language={hass.language}
+                />
+              )}
             </div>
           )}
         </div>
@@ -286,11 +319,14 @@ function EnergyBreakdown({
   const { number, energy, money } = energyFormats(language, currency);
   return (
     <>
-      <ConsumptionChart
-        buckets={view.buckets}
-        summary={t.energyChartSummary(energy(view.kwh))}
-        language={language}
-      />
+      {/* A period with nothing recorded says so once, above, without a chart. */}
+      {view.kwh !== null && (
+        <ConsumptionChart
+          buckets={view.buckets}
+          summary={t.energyChartSummary(energy(view.kwh))}
+          language={language}
+        />
+      )}
       {view.configured && view.source === "devices" && (
         <p className="px-4 text-xs text-muted-foreground">
           {t.energyDevicesOnly}
@@ -384,6 +420,15 @@ export function ConsumptionChart({
   const plotHeight = 144;
   const step = plotWidth / buckets.length;
   const selectedBucket = selected === null ? null : buckets[selected];
+  // A thumb covers several 10 px bars; dragging along the chart picks one.
+  const scrub = (event: PointerEvent<SVGSVGElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (!box.width || !buckets.length) return;
+    const x = ((event.clientX - box.left) * width) / box.width - left;
+    setSelected(
+      Math.min(buckets.length - 1, Math.max(0, Math.floor(x / step))),
+    );
+  };
   const value = (bucket: EnergyBucket) =>
     `${bucket.description} · ${bucket.kwh === null ? t.energyNoData : `${number(bucket.kwh)} kWh`}`;
   return (
@@ -400,9 +445,15 @@ export function ConsumptionChart({
         <svg
           ref={chart}
           viewBox={`0 0 ${width} 192`}
-          className="h-48 w-full overflow-visible tabular-nums"
+          // Sideways drags scrub the bars; vertical ones still scroll the page.
+          className="h-48 w-full touch-pan-y overflow-visible tabular-nums select-none"
           role="group"
           aria-label={summary}
+          onPointerDown={scrub}
+          onPointerMove={(event) => {
+            if (event.pointerType !== "mouse" || event.buttons & 1)
+              scrub(event);
+          }}
         >
           {[0, 0.5, 1].map((ratio) => (
             <g key={ratio} className="text-muted-foreground">
@@ -431,7 +482,7 @@ export function ConsumptionChart({
           ))}
           {!hasData && (
             <text
-              x="201"
+              x={left + plotWidth / 2}
               y="74"
               textAnchor="middle"
               fill="currentColor"

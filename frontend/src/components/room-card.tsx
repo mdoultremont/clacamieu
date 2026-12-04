@@ -79,6 +79,7 @@ export function RoomCard({
         marks={(detail) => (
           <RoomMarks room={room} language={language} detail={detail} />
         )}
+        marksKey={`${room.offline}|${room.battery?.value}|${room.battery?.level}`}
       />
     </Tray>
   );
@@ -158,7 +159,8 @@ export function RoomMarks({
           icon={BatteryLow}
           label={t.lowBattery(room.battery.value)}
           text={
-            detail !== "icons" || room.battery.level <= 10
+            detail !== "bare" &&
+            (detail !== "icons" || room.battery.level <= 10)
               ? room.battery.value
               : null
           }
@@ -231,61 +233,75 @@ export function fitFooterItems(
   return kept.sort((a, b) => a - b);
 }
 
-/** The marks from widest to narrowest: all text, no offline count, then icons with critical battery levels. */
-export const markDetails = ["full", "count", "icons"] as const;
+/** The marks from widest to narrowest: all text, no offline count, icons with critical battery levels, then icons alone. */
+export const markDetails = ["full", "count", "icons", "bare"] as const;
 export type MarkDetail = (typeof markDetails)[number];
 
 /**
  * The widest form of the marks that leaves the first reading whole, or the
- * narrowest when none does. `free` is the line's width without the marks, and
- * `markWidths` the width of each form in the order of `markDetails`.
+ * narrowest when none does. `free` is the tray line's inner width, `gap` the
+ * space it keeps between the readings and the marks, and `markWidths` the
+ * width of each form in the order of `markDetails`.
  */
 export function fitMarkDetail(
   alerts: boolean[],
   widths: number[],
   free: number,
   markWidths: number[],
+  gap = 0,
 ): MarkDetail {
   if (!widths.length) return "full";
   const first = widths[Math.max(0, alerts.indexOf(true))];
-  const index = markWidths.findIndex((marks) => first <= free - marks);
+  const index = markWidths.findIndex(
+    (marks) => first <= free - marksSpace(marks, gap),
+  );
   return markDetails[index < 0 ? markDetails.length - 1 : index];
 }
+
+/** What the marks take from the line: their width and the gap before them. */
+const marksSpace = (marks: number, gap: number) => (marks > 0 ? marks + gap : 0);
 
 function RoomFooter({
   items,
   marks,
+  marksKey,
 }: {
   items: RoomFooterItem[];
   marks: (detail: MarkDetail) => ReactNode;
+  /** Changes with what the marks show, so the line is measured again. */
+  marksKey: string;
 }) {
-  const line = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
-  const shownMarks = useRef<HTMLDivElement>(null);
   const markRulers = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<number[] | null>(null);
   const [detail, setDetail] = useState<MarkDetail>("full");
   const key = JSON.stringify(items);
   useLayoutEffect(() => {
     const fit = () => {
-      if (!line.current || !ruler.current) return;
-      const widths = [...ruler.current.children].map(
-        (child) => child.getBoundingClientRect().width,
+      if (!row.current || !ruler.current) return;
+      // Rounded up: a reading a fraction of a pixel too wide still gets cut.
+      const widths = [...ruler.current.children].map((child) =>
+        Math.ceil(child.getBoundingClientRect().width),
       );
       const alerts = items.map((item) => item.alert);
       const markWidths = [...(markRulers.current?.children ?? [])].map(
-        (child) => child.getBoundingClientRect().width,
+        (child) => Math.ceil(child.getBoundingClientRect().width),
       );
-      // The line's width with the marks taken out, whichever form they show in.
+      // The tray line between its paddings, whichever form the marks show in.
+      const style = getComputedStyle(row.current);
       const free =
-        line.current.clientWidth +
-        (shownMarks.current?.getBoundingClientRect().width ?? 0);
-      const nextDetail = fitMarkDetail(alerts, widths, free, markWidths);
+        row.current.clientWidth -
+        (parseFloat(style.paddingLeft) || 0) -
+        (parseFloat(style.paddingRight) || 0);
+      const gap = parseFloat(style.columnGap) || 0;
+      const nextDetail = fitMarkDetail(alerts, widths, free, markWidths, gap);
       const next = fitFooterItems(
         alerts,
         widths,
         parseFloat(getComputedStyle(ruler.current).columnGap) || 0,
-        free - (markWidths[markDetails.indexOf(nextDetail)] ?? 0),
+        free -
+          marksSpace(markWidths[markDetails.indexOf(nextDetail)] ?? 0, gap),
       );
       setDetail(nextDetail);
       setShown((current) =>
@@ -294,16 +310,17 @@ function RoomFooter({
     };
     fit();
     const observer = new ResizeObserver(fit);
-    observer.observe(line.current!);
+    observer.observe(row.current!);
     observer.observe(ruler.current!);
+    observer.observe(markRulers.current!);
     return () => observer.disconnect();
-  }, [key]);
+  }, [key, marksKey]);
   const visible = shown
     ? shown.map((index) => items[index]).filter(Boolean)
     : items;
   return (
-    <TrayLine className="gap-3 tabular-nums">
-      <div ref={line} className="relative flex min-w-0 flex-1 items-center gap-3">
+    <TrayLine ref={row} className="gap-3 tabular-nums">
+      <div className="relative flex min-w-0 flex-1 items-center gap-3">
         <div
           ref={ruler}
           aria-hidden
@@ -328,7 +345,7 @@ function RoomFooter({
           <FooterItem key={item.kind} item={item} />
         ))}
       </div>
-      <div ref={shownMarks} className="shrink-0 empty:hidden">
+      <div className="shrink-0 empty:hidden">
         {marks(detail)}
       </div>
     </TrayLine>

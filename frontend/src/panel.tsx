@@ -4,6 +4,7 @@ import css from "./index.css?inline";
 import { App } from "./app";
 import { ErrorBoundary } from "./components/error-boundary";
 import { PortalContainerContext } from "./portal-container";
+import { browserLanguage, loadLocale } from "./i18n";
 import { installStyles } from "./shadow-styles";
 import { createStore } from "./store";
 import type { PanelRoute } from "./navigation";
@@ -107,7 +108,7 @@ export class ClacamieuPanel extends HTMLElement {
     this.root.render(
       <PortalContainerContext value={portalContainer}>
         <ErrorBoundary
-          language={() => this.hass?.language ?? navigator.language}
+          language={() => this.hass?.language ?? browserLanguage()}
         >
           <App store={this.store} host={this} />
         </ErrorBoundary>
@@ -118,8 +119,18 @@ export class ClacamieuPanel extends HTMLElement {
     this.media?.removeEventListener("change", this.updateTheme);
     this.root?.unmount();
     this.root = undefined;
+    if (this.frame !== undefined) {
+      window.cancelAnimationFrame(this.frame);
+      this.frame = undefined;
+      // The cancelled tick still reaches the store, for the next mount.
+      this.store.set({ ...this.store.get(), hass: this.latestHass });
+    }
   }
 }
+
+// Home Assistant sets the page language, so the strings download alongside
+// the panel instead of after its first render.
+void loadLocale(browserLanguage()).catch(() => {});
 
 if (!customElements.get("clacamieu-panel"))
   customElements.define("clacamieu-panel", ClacamieuPanel);
