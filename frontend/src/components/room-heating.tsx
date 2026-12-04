@@ -50,6 +50,15 @@ function modeLabel(mode: HeaterModeOption["key"], language: string): string {
   }
 }
 
+function sameTemperature(
+  formattedRoomTemp: string | null,
+  valveTemp: number | null,
+): boolean {
+  if (formattedRoomTemp === null || valveTemp === null) return false;
+  const parsed = Number(formattedRoomTemp.replace(",", "."));
+  return Number.isFinite(parsed) && Math.abs(parsed - valveTemp) < 0.05;
+}
+
 /**
  * Accumulates rapid +/- taps locally and commits one debounced set_temperature call,
  * so slow-reporting radiator valves never drop intermediate taps.
@@ -65,8 +74,20 @@ function useOptimisticTarget(
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
 
+  const cancel = () => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    pendingRef.current = null;
+    setPending(null);
+  };
+
   useEffect(() => {
-    // Reconcile once Home Assistant reports a new target (or the valve turns off).
+    if (heater.off || !heater.available) {
+      cancel();
+      return;
+    }
     if (!timer.current) {
       setPending(null);
       pendingRef.current = null;
@@ -119,9 +140,15 @@ function useOptimisticTarget(
       const commit = pendingRef.current;
       pendingRef.current = null;
       if (commit) {
-        onActionRef.current(
-          buildSetTemperatureAction(heater, commit.value, commit.dir, language),
-        );
+        Promise.resolve(
+          onActionRef.current(
+            buildSetTemperatureAction(heater, commit.value, commit.dir, language),
+          ),
+        ).then((ok) => {
+          if (ok === false && !timer.current) {
+            setPending(null);
+          }
+        });
       }
     }, STEP_DEBOUNCE_MS);
   };
@@ -132,6 +159,7 @@ function useOptimisticTarget(
     canStepUp,
     stepDown: () => step("down"),
     stepUp: () => step("up"),
+    cancel,
   };
 }
 
@@ -257,7 +285,7 @@ export function RoomHeaterChip({
   const showValveTemp =
     single &&
     single.currentDisplay !== null &&
-    single.currentDisplay !== roomTemperature;
+    !sameTemperature(roomTemperature, single.currentTemperature);
   const subtitle = single
     ? [
         roomTemperature !== null ? t.heatingRoomTemp(roomTemperature) : null,
@@ -331,7 +359,10 @@ export function RoomHeaterChip({
                           {heater.name}
                         </p>
                         {heater.currentDisplay !== null &&
-                          heater.currentDisplay !== roomTemperature && (
+                          !sameTemperature(
+                            roomTemperature,
+                            heater.currentTemperature,
+                          ) && (
                             <p className="text-xs tabular-nums text-muted-foreground">
                               {t.heatingValveTemp(heater.currentDisplay)}
                             </p>
@@ -425,7 +456,10 @@ function DrawerHeaterControls({
         modes={heater.modes}
         language={language}
         busy={busy}
-        onAction={onAction}
+        onAction={(action) => {
+          stepper.cancel();
+          return onAction(action);
+        }}
       />
     </div>
   );
@@ -539,7 +573,10 @@ function RoomHeaterCard({
           modes={heater.modes}
           language={language}
           busy={busy}
-          onAction={onAction}
+          onAction={(action) => {
+            stepper.cancel();
+            return onAction(action);
+          }}
         />
       </div>
     </Tray>

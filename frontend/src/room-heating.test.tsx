@@ -241,4 +241,63 @@ describe("Room page heating section", () => {
       }),
     );
   });
+
+  it("reverts pending target when onAction returns false and cancels debounce on mode switch", async () => {
+    vi.useFakeTimers();
+    const hass = fixture();
+    const view = buildRoomView(hass, config, "clara")!;
+    const onAction = vi.fn(async () => false);
+
+    container = document.createElement("div");
+    portal = document.createElement("div");
+    document.body.append(container, portal);
+    root = createRoot(container);
+
+    await act(async () =>
+      root.render(
+        <PortalContainerContext value={portal}>
+          <Room
+            view={view}
+            hass={hass}
+            now={new Date()}
+            lighting={null}
+            language="fr"
+            onMoreInfo={vi.fn()}
+            busy={false}
+            onAction={onAction}
+            error={null}
+          />
+        </PortalContainerContext>,
+      ),
+    );
+
+    const raise = container.querySelector(
+      'button[aria-label="Monter la consigne de Thermostat Clara"]',
+    ) as HTMLButtonElement;
+    await act(async () => raise.click());
+    expect(container.textContent).toContain("18,5°");
+
+    // Failed commit reverts pending target back to 18°.
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("18°");
+    expect(container.textContent).not.toContain("18,5°");
+
+    // Switching mode cancels a pending debounce timer so set_temperature is not sent.
+    onAction.mockClear();
+    await act(async () => raise.click());
+    const off = [...container.querySelectorAll("button")].find(
+      (btn) => btn.textContent === "Arrêt",
+    )!;
+    await act(async () => off.click());
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(onAction).toHaveBeenCalledWith(
+      expect.objectContaining({ service: "set_hvac_mode" }),
+    );
+  });
 });

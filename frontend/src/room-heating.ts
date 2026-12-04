@@ -94,6 +94,16 @@ function resolveAwayPreset(presetModes: string[]): string | null {
   return null;
 }
 
+function resolveNormalPreset(
+  presetModes: string[],
+  awayPreset: string | null,
+): string | null {
+  for (const preferred of ["none", "home", "comfort", "schedule"]) {
+    if (presetModes.includes(preferred)) return preferred;
+  }
+  return presetModes.find((mode) => mode !== awayPreset) ?? null;
+}
+
 function buildModes(
   entity: HassEntity,
   name: string,
@@ -105,11 +115,7 @@ function buildModes(
   const hvacModes = stringList(entity.attributes.hvac_modes);
   const presetModes = stringList(entity.attributes.preset_modes);
   const off = entity.state === "off";
-  const normalPreset = presetModes.includes("none")
-    ? "none"
-    : presetModes.includes("home")
-      ? "home"
-      : null;
+  const normalPreset = resolveNormalPreset(presetModes, awayPreset);
   const onMode = activeHvacMode(hvacModes);
   const options: HeaterModeOption[] = [];
 
