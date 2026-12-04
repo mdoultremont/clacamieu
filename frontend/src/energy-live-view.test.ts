@@ -105,6 +105,36 @@ describe("live flow", () => {
       share: 20,
     });
   });
+  it("merges plugs without a room into the single overflow branch", () => {
+    const { hass, config } = fixture([1, 2, 3, 4, 50]);
+    hass.devices.load4.area_id = null;
+    const view = buildEnergyLiveView(hass, config, null, {}, null);
+    const other = view.branches.filter((b) => b.label === "Other rooms");
+    expect(other).toHaveLength(1);
+    expect(view.branches.map((b) => [b.kind, b.watts])).toEqual([
+      ["room", 4],
+      ["room", 3],
+      ["room", 2],
+      ["other_rooms", 51],
+    ]);
+    expect(other[0]).toMatchObject({
+      roomCount: 1,
+      plugs: [
+        { name: "load0", watts: 1 },
+        { name: "load4", watts: 50 },
+      ],
+    });
+  });
+  it("keeps plugs without a room as one branch when every room fits", () => {
+    const { hass, config } = fixture([1, 2, 50]);
+    hass.devices.load2.area_id = null;
+    const view = buildEnergyLiveView(hass, config, null, {}, null);
+    expect(view.branches.map((b) => [b.kind, b.label, b.watts])).toEqual([
+      ["room", "Other rooms", 50],
+      ["room", "Room 1", 2],
+      ["room", "Room 0", 1],
+    ]);
+  });
   it("uses only the positive grid remainder", () => {
     const { hass, config, sensor } = fixture([10, 20, 30, 40]);
     sensor("sensor.import", "meter", "4", { device_class: "energy" });

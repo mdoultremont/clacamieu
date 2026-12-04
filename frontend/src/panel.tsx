@@ -1,6 +1,7 @@
 import { createRoot, type Root } from "react-dom/client";
 import css from "./index.css?inline";
 import { App } from "./app";
+import { ErrorBoundary } from "./components/error-boundary";
 import { PortalContainerContext } from "./portal-container";
 import { installStyles } from "./shadow-styles";
 import { createStore } from "./store";
@@ -80,7 +81,11 @@ export class ClacamieuPanel extends HTMLElement {
     this.root = createRoot(container);
     this.root.render(
       <PortalContainerContext value={portalContainer}>
-        <App store={this.store} host={this} />
+        <ErrorBoundary
+          language={() => this.hass?.language ?? navigator.language}
+        >
+          <App store={this.store} host={this} />
+        </ErrorBoundary>
       </PortalContainerContext>,
     );
   }

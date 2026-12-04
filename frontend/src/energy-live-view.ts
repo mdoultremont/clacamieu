@@ -226,14 +226,18 @@ export function buildEnergyLiveView(
   const ordered = [...rooms.values()].sort((a, b) => b.watts - a.watts);
   const remaining = slots - branches.length;
   if (ordered.length > remaining) {
-    branches.push(...ordered.splice(0, remaining - 1));
+    // Plugs without a room share the overflow's label, so they join it
+    // instead of taking a second branch with the same name.
+    const named = ordered.filter((room) => room.id !== "ungrouped");
+    branches.push(...named.splice(0, remaining - 1));
+    const rest = [...named, ...ordered.filter((room) => room.id === "ungrouped")];
     branches.push({
       id: "other_rooms",
       kind: "other_rooms",
       label: otherLabel,
-      roomCount: ordered.length,
-      watts: ordered.reduce((sum, room) => sum + room.watts, 0),
-      plugs: ordered.flatMap((room) => room.plugs),
+      roomCount: named.length,
+      watts: rest.reduce((sum, room) => sum + room.watts, 0),
+      plugs: rest.flatMap((room) => room.plugs),
       share: 0,
     });
   } else branches.push(...ordered);

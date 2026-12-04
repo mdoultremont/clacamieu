@@ -6,6 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Ellipsis, House, LayoutGrid, Shield, Zap } from "lucide-react";
+import { createKeyedQueue } from "./action-queue";
 import { Configuration } from "./components/configuration";
 import { Energy } from "./components/energy";
 import { Home } from "./components/home";
@@ -68,7 +69,12 @@ export function App({
   const [services, setServices] = useState<ServiceCatalog>({});
   const controllers = useMemo(() => lightingControllers(services), [services]);
   const openedInPanel = useRef(false);
-  const [busy, setBusy] = useState(false);
+  // Calls in flight, by entity. One entity's calls queue; others run alongside.
+  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
+  const [actions] = useState(() => createKeyedQueue(setInFlight));
+  const busy = inFlight.size > 0;
+  const hassRef = useRef(hass);
+  hassRef.current = hass;
   const [error, setError] = useState<string | null>(null);
   const t = messages(hass?.language ?? navigator.language);
   useEffect(() => {
@@ -112,27 +118,29 @@ export function App({
     return () => window.clearInterval(timer);
   }, []);
   async function runAction(action: ServiceAction): Promise<boolean> {
-    if (!hass || busy) return false;
-    setBusy(true);
-    setError(null);
-    try {
-      await hass.callService(
-        action.domain,
-        action.service,
-        "data" in action ? action.data : {},
-        { entity_id: action.entityId },
-      );
-      return true;
-    } catch (reason) {
-      setError(
-        reason instanceof Error && reason.name === "DevelopmentWriteBlocked"
-          ? t.blockedError
-          : t.actionError,
-      );
-      return false;
-    } finally {
-      setBusy(false);
-    }
+    if (!hass) return false;
+    return actions.run(action.entityId, async () => {
+      // A queued call goes out on the connection that is current by then.
+      const current = hassRef.current;
+      if (!current) return false;
+      setError(null);
+      try {
+        await current.callService(
+          action.domain,
+          action.service,
+          "data" in action ? action.data : {},
+          { entity_id: action.entityId },
+        );
+        return true;
+      } catch (reason) {
+        setError(
+          reason instanceof Error && reason.name === "DevelopmentWriteBlocked"
+            ? t.blockedError
+            : t.actionError,
+        );
+        return false;
+      }
+    });
   }
   function openMoreInfo(entityId: string) {
     keepOriginThroughDialog();

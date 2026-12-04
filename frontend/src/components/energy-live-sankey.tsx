@@ -19,9 +19,12 @@ function fit(text: string, width: number, fontSize: number) {
 export function EnergyLiveSankey({
   view,
   language,
+  currency,
 }: {
   view: EnergyLiveView;
   language: string;
+  /** ISO 4217 code of the Home Assistant instance. */
+  currency: string;
 }) {
   const t = messages(language);
   const id = useId().replace(/\W/g, "");
@@ -46,7 +49,7 @@ export function EnergyLiveSankey({
   const money = (value: number, digits: number) =>
     new Intl.NumberFormat(locale(language), {
       style: "currency",
-      currency: "EUR",
+      currency,
       minimumFractionDigits: Math.min(digits, 2),
       maximumFractionDigits: digits,
     }).format(value);
@@ -195,15 +198,17 @@ export function EnergyLiveSankey({
                 width={rootWidth}
                 height={rootHeight}
                 rx={12}
-                fill="var(--primary)"
+                data-live-root
+                fill="color-mix(in oklab, var(--foreground) 9%, var(--card))"
+                stroke="color-mix(in oklab, var(--foreground) 24%, transparent)"
+                strokeWidth={1}
               />
               <text
                 x={2 + rootWidth / 2}
                 y={height / 2 - 7}
                 textAnchor="middle"
                 fontSize={wide ? 11 : 10.5}
-                fill="var(--primary-foreground)"
-                opacity={0.75}
+                fill="var(--muted-foreground)"
               >
                 {t.energyLiveRoot[view.source]}
               </text>
@@ -213,7 +218,7 @@ export function EnergyLiveSankey({
                 textAnchor="middle"
                 fontSize={wide ? 16 : 13.5}
                 fontWeight={600}
-                fill="var(--primary-foreground)"
+                fill="var(--foreground)"
               >
                 {watts(view.totalWatts)}
               </text>

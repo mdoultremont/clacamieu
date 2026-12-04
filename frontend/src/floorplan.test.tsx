@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Floorplan } from "./components/floorplan";
+import { navigate } from "./navigation";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import { PortalContainerContext } from "./portal-container";
@@ -820,6 +821,77 @@ describe("the plan", () => {
   });
 });
 
+describe("room labels on a measured plan", () => {
+  const crowded = (): DashboardConfig => ({
+    ...withPlan(),
+    floorplan: {
+      floors: [
+        {
+          id: "ground",
+          name: "Ground floor",
+          rooms: [
+            { id: "a", label: "Bathroom", x: 0, y: 0, width: 1.2, height: 1 },
+            { id: "b", label: "Toilet", x: 1.2, y: 0, width: 1, height: 1 },
+            { id: "c", label: "Entrance hall", x: 0, y: 1, width: 1.2, height: 1 },
+            { id: "d", label: "Storage room", x: 1.2, y: 1, width: 1, height: 1 },
+            { id: "e", label: "Living room", x: 2.2, y: 0, width: 4, height: 4 },
+          ],
+          markers: [],
+        },
+      ],
+    },
+  });
+  const boxes = () =>
+    [...container.querySelectorAll<HTMLElement>("[data-room-label]")].map(
+      (label) => {
+        const pill = label.querySelector<HTMLElement>("[data-room-pill]")!;
+        return {
+          id: label.dataset.roomLabel!,
+          left: parseFloat(label.style.left),
+          top: parseFloat(label.style.top),
+          width: parseFloat(pill.style.width),
+          compact: pill.className.includes("px-1.5"),
+        };
+      },
+    );
+  const measured = (width: number) =>
+    vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(width);
+  /** Pairs of labels whose boxes meet, on a plan `width` pixels wide. */
+  function collisions(width: number) {
+    const frame = container.querySelector("svg")!.getAttribute("viewBox")!;
+    const [, , frameWidth, frameHeight] = frame.split(" ").map(Number);
+    const height = (width * frameHeight) / frameWidth;
+    const all = boxes();
+    return all.flatMap((a, i) =>
+      all.slice(i + 1).flatMap((b) =>
+        Math.abs(a.left - b.left) * (width / 100) < (a.width + b.width) / 2 &&
+        // A name-only label is at least 20 px tall.
+        Math.abs(a.top - b.top) * (height / 100) < 20
+          ? [`${a.id}/${b.id}`]
+          : [],
+      ),
+    );
+  }
+  it.each([
+    ["a phone", 350, true],
+    ["a desktop", 760, false],
+  ])("keeps every room name apart on %s", async (_, width, compact) => {
+    measured(width);
+    await mount({ config: crowded() });
+    expect(boxes()).toHaveLength(5);
+    expect(boxes().every((box) => box.compact === compact)).toBe(true);
+    expect(collisions(width)).toEqual([]);
+    expect(container.textContent).toContain("Entrance hall");
+  });
+  it("would collide on a phone without the placement", async () => {
+    await mount({ config: crowded() });
+    // jsdom reports no width, so the labels stay on their rooms.
+    expect(collisions(350)).not.toEqual([]);
+  });
+});
+
 describe("the editor", () => {
   const edit = async (props: Parameters<typeof mount>[0] = {}) => {
     const mounted = await mount(props);
@@ -1576,14 +1648,69 @@ describe("the editor", () => {
         .getAttribute("aria-label"),
     ).toBe("Redimensionner Living room par le coin supérieur gauche");
   });
-  it("discards the draft on Cancel", async () => {
+  const question = () =>
+    portal.querySelector<HTMLElement>('[data-slot="alert-dialog-content"]');
+  it("leaves an untouched draft on Cancel without asking", async () => {
+    const { onSave } = await edit();
+    await click(button("Cancel"));
+    expect(question()).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
+  });
+  it("asks before Cancel discards a changed draft", async () => {
     const { onSave } = await edit();
     await click(roomButton("room-1"));
     await click(sheetButton("Delete room"));
     await click(button("Cancel"));
+    expect(question()?.textContent).toContain("Discard your changes?");
+    expect(container.querySelector("h1")?.textContent).toBe("Edit floor plan");
+    await click(button("Keep editing"));
+    expect(question()).toBeNull();
+    expect(roomButton("room-1")).toBeNull();
+    await click(button("Cancel"));
+    await click(button("Discard changes"));
     expect(onSave).not.toHaveBeenCalled();
     expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
     expect(container.textContent).toContain("Living room");
+  });
+  it("asks in French", async () => {
+    await mount({ hass: fixture(true, "fr") });
+    await click(button("Modifier le plan"));
+    await click(roomButton("room-1"));
+    await click(sheetButton("Supprimer la pièce"));
+    await click(button("Annuler"));
+    expect(question()?.textContent).toContain("Abandonner vos modifications ?");
+    expect(button("Continuer la modification")).toBeDefined();
+    expect(button("Abandonner les modifications")).toBeDefined();
+  });
+  it("holds navigation away from a changed draft until it is discarded", async () => {
+    await edit();
+    await click(roomButton("room-1"));
+    await click(sheetButton("Delete room"));
+    history.replaceState(null, "", "/clacamieu/plus/plan");
+    await act(async () => navigate("/clacamieu/energie"));
+    expect(location.pathname).toBe("/clacamieu/plus/plan");
+    expect(question()).not.toBeNull();
+    await click(button("Discard changes"));
+    expect(location.pathname).toBe("/clacamieu/energie");
+  });
+  it("lets navigation through once the editor is closed", async () => {
+    await edit();
+    await click(button("Cancel"));
+    await act(async () => navigate("/clacamieu/energie"));
+    expect(location.pathname).toBe("/clacamieu/energie");
+  });
+  it("warns before the page unloads with a changed draft", async () => {
+    await edit();
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(unload()).toBe(false);
+    await click(roomButton("room-1"));
+    await click(sheetButton("Delete room"));
+    expect(unload()).toBe(true);
   });
   it("returns to the plan once the save succeeds", async () => {
     const { onSave, render } = await edit();

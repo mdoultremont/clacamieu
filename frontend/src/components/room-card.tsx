@@ -76,7 +76,9 @@ export function RoomCard({
       </div>
       <RoomFooter
         items={buildRoomFooter(room, today, language)}
-        marks={<RoomMarks room={room} language={language} />}
+        marks={(detail) => (
+          <RoomMarks room={room} language={language} detail={detail} />
+        )}
       />
     </Tray>
   );
@@ -130,10 +132,13 @@ export function RoomLightButton({
 export function RoomMarks({
   room,
   language,
+  detail = "full",
   className,
 }: {
   room: RoomCardData;
   language: string;
+  /** How much text sits beside the icons; their labels always say it all. */
+  detail?: MarkDetail;
   className?: string;
 }) {
   const t = messages(language);
@@ -144,14 +149,14 @@ export function RoomMarks({
         <Mark
           icon={WifiOff}
           label={t.devicesOffline(room.offline)}
-          text={String(room.offline)}
+          text={detail === "icons" ? null : String(room.offline)}
         />
       )}
       {room.battery && (
         <Mark
           icon={BatteryLow}
           label={t.lowBattery(room.battery.value)}
-          text={room.battery.value}
+          text={detail === "full" ? room.battery.value : null}
         />
       )}
     </div>
@@ -165,7 +170,7 @@ function Mark({
 }: {
   icon: LucideIcon;
   label: string;
-  text: string;
+  text: string | null;
 }) {
   return (
     <span
@@ -174,7 +179,7 @@ function Mark({
       className="flex items-center gap-1"
     >
       <Icon className="size-3.5" aria-hidden />
-      <span aria-hidden>{text}</span>
+      {text !== null && <span aria-hidden>{text}</span>}
     </span>
   );
 }
@@ -214,16 +219,40 @@ export function fitFooterItems(
   return kept.sort((a, b) => a - b);
 }
 
+/** The marks from widest to narrowest: all text, no battery level, icons only. */
+export const markDetails = ["full", "count", "icons"] as const;
+export type MarkDetail = (typeof markDetails)[number];
+
+/**
+ * The widest form of the marks that leaves the first reading whole, or the
+ * narrowest when none does. `free` is the line's width without the marks, and
+ * `markWidths` the width of each form in the order of `markDetails`.
+ */
+export function fitMarkDetail(
+  alerts: boolean[],
+  widths: number[],
+  free: number,
+  markWidths: number[],
+): MarkDetail {
+  if (!widths.length) return "full";
+  const first = widths[Math.max(0, alerts.indexOf(true))];
+  const index = markWidths.findIndex((marks) => first <= free - marks);
+  return markDetails[index < 0 ? markDetails.length - 1 : index];
+}
+
 function RoomFooter({
   items,
   marks,
 }: {
   items: RoomFooterItem[];
-  marks: ReactNode;
+  marks: (detail: MarkDetail) => ReactNode;
 }) {
   const line = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);
+  const shownMarks = useRef<HTMLDivElement>(null);
+  const markRulers = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<number[] | null>(null);
+  const [detail, setDetail] = useState<MarkDetail>("full");
   const key = JSON.stringify(items);
   useLayoutEffect(() => {
     const fit = () => {
@@ -231,12 +260,22 @@ function RoomFooter({
       const widths = [...ruler.current.children].map(
         (child) => child.getBoundingClientRect().width,
       );
+      const alerts = items.map((item) => item.alert);
+      const markWidths = [...(markRulers.current?.children ?? [])].map(
+        (child) => child.getBoundingClientRect().width,
+      );
+      // The line's width with the marks taken out, whichever form they show in.
+      const free =
+        line.current.clientWidth +
+        (shownMarks.current?.getBoundingClientRect().width ?? 0);
+      const nextDetail = fitMarkDetail(alerts, widths, free, markWidths);
       const next = fitFooterItems(
-        items.map((item) => item.alert),
+        alerts,
         widths,
         parseFloat(getComputedStyle(ruler.current).columnGap) || 0,
-        line.current.clientWidth,
+        free - (markWidths[markDetails.indexOf(nextDetail)] ?? 0),
       );
+      setDetail(nextDetail);
       setShown((current) =>
         current?.join() === next.join() ? current : next,
       );
@@ -262,11 +301,24 @@ function RoomFooter({
             <FooterItem key={index} item={item} />
           ))}
         </div>
+        <div
+          ref={markRulers}
+          aria-hidden
+          className="invisible absolute flex gap-3 whitespace-nowrap"
+        >
+          {markDetails.map((form) => (
+            <div key={form} className="shrink-0">
+              {marks(form)}
+            </div>
+          ))}
+        </div>
         {visible.map((item) => (
           <FooterItem key={item.kind} item={item} />
         ))}
       </div>
-      {marks}
+      <div ref={shownMarks} className="shrink-0 empty:hidden">
+        {marks(detail)}
+      </div>
     </TrayLine>
   );
 }

@@ -8,6 +8,7 @@ import {
 } from "../energy-live-view";
 import {
   buildEnergyView,
+  energyCurrency,
   type EnergyBucket,
   type EnergyPeriod,
   type EnergyPrefs,
@@ -65,7 +66,13 @@ export function Energy({
       <header>
         <h1 className="text-xl font-semibold tracking-tight">{t.energy}</h1>
       </header>
-      {showLive && <EnergyLiveSankey view={live} language={hass.language} />}
+      {showLive && (
+        <EnergyLiveSankey
+          view={live}
+          language={hass.language}
+          currency={energyCurrency(hass)}
+        />
+      )}
       <Segmented
         value={period}
         aria-label={t.energyPeriod}
@@ -115,6 +122,7 @@ export function Energy({
             state.now,
           )}
           language={hass.language}
+          currency={energyCurrency(hass)}
           period={period}
         />
       )}
@@ -125,10 +133,12 @@ export function Energy({
 function EnergyContent({
   view,
   language,
+  currency,
   period,
 }: {
   view: EnergyView;
   language: string;
+  currency: string;
   period: EnergyPeriod;
 }) {
   const t = messages(language);
@@ -141,7 +151,7 @@ function EnergyContent({
   const money = (value: number) =>
     new Intl.NumberFormat(locale(language), {
       style: "currency",
-      currency: "EUR",
+      currency,
     }).format(value);
   const change =
     view.change === null

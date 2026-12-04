@@ -27,6 +27,8 @@ type ActionProps = {
 };
 
 const STEP_DEBOUNCE_MS = 350;
+/** How long a sent target stands in for a valve that stays silent. */
+const COMMIT_SETTLE_MS = 30_000;
 
 function heaterStatusLabel(heater: RoomHeater, language: string): string {
   const t = messages(language);
@@ -71,14 +73,24 @@ function useOptimisticTarget(
   const [pending, setPending] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<{ value: number; dir: "up" | "down" } | null>(null);
+  // The target last sent, which the valve has yet to report. Steps build on it.
+  const committed = useRef<number | null>(null);
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
+
+  const forgetCommit = () => {
+    if (settle.current) clearTimeout(settle.current);
+    settle.current = null;
+    committed.current = null;
+  };
 
   const cancel = () => {
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
     }
+    forgetCommit();
     pendingRef.current = null;
     setPending(null);
   };
@@ -88,6 +100,8 @@ function useOptimisticTarget(
       cancel();
       return;
     }
+    // The valve spoke, so its target is the truth again.
+    forgetCommit();
     if (!timer.current) {
       setPending(null);
       pendingRef.current = null;
@@ -96,6 +110,7 @@ function useOptimisticTarget(
 
   useEffect(
     () => () => {
+      if (settle.current) clearTimeout(settle.current);
       if (timer.current) {
         clearTimeout(timer.current);
         timer.current = null;
@@ -125,7 +140,8 @@ function useOptimisticTarget(
   const canStepUp = higher !== null && higher > effective!;
 
   const step = (direction: "up" | "down") => {
-    const base = pendingRef.current?.value ?? heater.targetTemperature;
+    const base =
+      pendingRef.current?.value ?? committed.current ?? heater.targetTemperature;
     if (!heater.available || heater.off || base === null) return;
     const rawNext =
       direction === "up"
@@ -139,17 +155,22 @@ function useOptimisticTarget(
       timer.current = null;
       const commit = pendingRef.current;
       pendingRef.current = null;
-      if (commit) {
-        Promise.resolve(
-          onActionRef.current(
-            buildSetTemperatureAction(heater, commit.value, commit.dir, language),
-          ),
-        ).then((ok) => {
-          if (ok === false && !timer.current) {
-            setPending(null);
-          }
-        });
-      }
+      if (!commit) return;
+      const release = () => {
+        if (committed.current !== commit.value) return;
+        forgetCommit();
+        if (!timer.current) setPending(null);
+      };
+      committed.current = commit.value;
+      if (settle.current) clearTimeout(settle.current);
+      settle.current = setTimeout(release, COMMIT_SETTLE_MS);
+      Promise.resolve(
+        onActionRef.current(
+          buildSetTemperatureAction(heater, commit.value, commit.dir, language),
+        ),
+      ).then((ok) => {
+        if (ok === false) release();
+      });
     }, STEP_DEBOUNCE_MS);
   };
 

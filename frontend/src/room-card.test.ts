@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitFooterItems } from "./components/room-card";
+import { fitFooterItems, fitMarkDetail } from "./components/room-card";
 import {
   buildRoomCards,
   buildLargeCardFooter,
@@ -318,5 +318,26 @@ describe("large card footer", () => {
     expect(
       buildLargeCardFooter(room({ hasLights: true, temperature: "20.0" }), null, "en"),
     ).toEqual([]);
+  });
+});
+
+describe("device marks beside the readings", () => {
+  // A Home tile on a phone: a CO₂ alert of 82 px and marks of 75, 51 or 39 px.
+  const marks = [75, 51, 39];
+  it("keeps the full marks when the first reading fits beside them", () => {
+    expect(fitMarkDetail([false], [50], 140, marks)).toBe("full");
+  });
+  it("drops the battery level before it cuts the CO₂ reading", () => {
+    expect(fitMarkDetail([true], [82], 140, marks)).toBe("count");
+  });
+  it("falls back to icons alone on a narrower tile", () => {
+    expect(fitMarkDetail([true], [82], 125, marks)).toBe("icons");
+    expect(fitMarkDetail([true], [82], 60, marks)).toBe("icons");
+  });
+  it("makes room for the alert, not for the reading before it", () => {
+    expect(fitMarkDetail([false, true], [30, 82], 140, marks)).toBe("count");
+  });
+  it("leaves the marks alone without readings", () => {
+    expect(fitMarkDetail([], [], 20, marks)).toBe("full");
   });
 });

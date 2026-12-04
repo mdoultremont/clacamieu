@@ -228,6 +228,11 @@ export function energyRange(period: EnergyPeriod, now: Date, timeZone: string) {
   };
 }
 
+/** The instance's currency, which Home Assistant leaves unset on old cores. */
+export function energyCurrency(hass: Pick<HassLike, "config">): string {
+  return hass.config?.currency || "EUR";
+}
+
 export function energySources(prefs: EnergyPrefs) {
   const flows =
     prefs.energy_sources

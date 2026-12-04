@@ -6,7 +6,7 @@ import {
   Power,
   ZoomOut,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import lampSprite from "../assets/floorplan/lamp.webp";
 import {
@@ -27,6 +27,11 @@ import {
   type IsoFrame,
   type OpeningWall,
 } from "../floorplan-view";
+import {
+  compactPlanWidth,
+  placeLabels,
+  roomLabelSize,
+} from "../floorplan-labels";
 import { messages } from "../i18n";
 import type {
   DashboardConfig,
@@ -248,6 +253,17 @@ function FloorCanvas({
   const [resets, setResets] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const zoom = useMapZoom(ref, true, `${floor.id}:${resets}`);
+  const plan = useRef<HTMLDivElement>(null);
+  const [planWidth, setPlanWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = plan.current;
+    if (!element) return;
+    const measure = () => setPlanWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   const { frame } = floor;
   const selected =
@@ -290,6 +306,39 @@ function FloorCanvas({
       wall: openingWall(floor.rooms, opening),
     }),
   );
+  const compact = planWidth > 0 && planWidth < compactPlanWidth;
+  const labels = floor.rooms.map((room) => {
+    // Near the front edge, clear of what stands in the room.
+    const [px, py] = isoPoint(
+      room.x + room.width * 0.52,
+      room.y + Math.max(room.height / 2, room.height - 0.55),
+    );
+    return {
+      room,
+      size: roomLabelSize(room.name, roomSummary(room, layer, language), compact),
+      // Shares of the frame, so they hold at any size.
+      x: (px - frame.x) / frame.width,
+      y: (py - frame.y) / frame.height,
+    };
+  });
+  // Labels keep their size while the plan zooms, so they are spread on the
+  // plan as it shows on screen. Without a layout, they stay on their rooms.
+  const screen = {
+    width: planWidth * zoom.scale,
+    height: ((planWidth * frame.height) / frame.width) * zoom.scale,
+  };
+  const spots =
+    planWidth > 0
+      ? placeLabels(
+          labels.map(({ room, size, x, y }) => ({
+            id: room.id,
+            x: x * screen.width,
+            y: y * screen.height,
+            ...size,
+          })),
+          screen,
+        )
+      : null;
   // Back rooms are painted first, so a nearer wall covers what stands behind it.
   const ordered = floor.rooms
     .map((room, index) => ({ room, index }))
@@ -309,6 +358,7 @@ function FloorCanvas({
             }}
           >
             <div
+              ref={plan}
               className="relative mx-auto w-full"
               style={{
                 aspectRatio: `${frame.width} / ${frame.height}`,
@@ -450,29 +500,34 @@ function FloorCanvas({
                     ),
                 )}
               </svg>
-              {floor.rooms.map((room) => (
-                <div
-                  key={room.id}
-                  className="absolute"
-                  style={{
-                    // Near the front edge, clear of what stands in the room.
-                    ...place(
-                      room.x + room.width * 0.52,
-                      room.y + Math.max(room.height / 2, room.height - 0.55),
-                    ),
-                    // The zoom is undone on the text, so a closer look keeps it sharp.
-                    transform: `translate(-50%, -50%) scale(${1 / zoom.scale})`,
-                  }}
-                >
-                  <RoomPill
-                    room={room}
-                    layer={layer}
-                    language={language}
-                    selected={room === selected}
-                    onPick={() => pick(room)}
-                  />
-                </div>
-              ))}
+              {labels.map(({ room, size, x, y }) => {
+                const spot = spots?.get(room.id);
+                const share = (value: number) =>
+                  `${Math.round(value * 10000) / 100}%`;
+                return (
+                  <div
+                    key={room.id}
+                    data-room-label={room.id}
+                    className="absolute"
+                    style={{
+                      left: share(spot ? spot.x / screen.width : x),
+                      top: share(spot ? spot.y / screen.height : y),
+                      // The zoom is undone on the text, so a closer look keeps it sharp.
+                      transform: `translate(-50%, -50%) scale(${1 / zoom.scale})`,
+                    }}
+                  >
+                    <RoomPill
+                      room={room}
+                      layer={layer}
+                      language={language}
+                      selected={room === selected}
+                      compact={compact}
+                      width={size.width}
+                      onPick={() => pick(room)}
+                    />
+                  </div>
+                );
+              })}
               {markers.map((marker) => (
                 <div
                   key={marker.entityId}
@@ -1181,12 +1236,18 @@ function RoomPill({
   layer,
   language,
   selected,
+  compact,
+  width,
   onPick,
 }: {
   room: FloorplanRoomView;
   layer: FloorplanLayer;
   language: string;
   selected: boolean;
+  /** The smaller form a narrow plan uses. */
+  compact: boolean;
+  /** From `roomLabelSize`, so the label fills the box it was placed with. */
+  width: number;
   onPick: () => void;
 }) {
   const summary = roomSummary(room, layer, language);
@@ -1198,18 +1259,30 @@ function RoomPill({
       data-room-pill={room.id}
       aria-pressed={selected}
       className={cn(
-        "flex max-w-32 flex-col items-center rounded-[0.6rem] border border-foreground/8 bg-card/88 px-2 py-0.5 text-center shadow-[0_1px_2px_rgb(0_0_0/0.05),0_3px_10px_rgb(0_0_0/0.09)] backdrop-blur-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
+        "box-border flex flex-col items-center rounded-[0.6rem] border border-foreground/8 bg-card/88 py-0.5 text-center shadow-[0_1px_2px_rgb(0_0_0/0.05),0_3px_10px_rgb(0_0_0/0.09)] backdrop-blur-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-[0.97]",
+        compact ? "px-1.5" : "px-2",
         selected && "border-foreground/30",
       )}
+      style={{ width }}
       onClick={onPick}
     >
-      <span className="max-w-full truncate text-[0.6875rem] leading-4 font-semibold">
+      <span
+        className={cn(
+          "max-w-full truncate font-semibold",
+          compact
+            ? "text-[0.65625rem] leading-3.5"
+            : "text-[0.6875rem] leading-4",
+        )}
+      >
         {room.name}
       </span>
       {summary && (
         <span
           className={cn(
-            "max-w-full truncate text-[0.625rem] leading-3.5 font-medium text-muted-foreground tabular-nums",
+            "max-w-full truncate font-medium text-muted-foreground tabular-nums",
+            compact
+              ? "text-[0.59375rem] leading-3"
+              : "text-[0.625rem] leading-3.5",
             alert && "text-destructive",
             layer === "climate" && room.co2?.level === "poor" && "text-air-poor",
           )}

@@ -39,7 +39,8 @@ function StatusCard({
   icon: LucideIcon;
   tone: Tone;
   title: string;
-  description?: string | null;
+  /** Several parts wrap between parts, never inside one. */
+  description?: string | readonly string[] | null;
   route: Route;
   alert?: ReactNode;
   info?: ReactNode;
@@ -62,10 +63,28 @@ function StatusCard({
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{title}</p>
-            {description && (
+            {typeof description === "string" && description ? (
               <p className="truncate text-sm text-muted-foreground">
                 {description}
               </p>
+            ) : (
+              Array.isArray(description) &&
+              description.length > 0 && (
+                // Each part leads with its separator, and the negative margin
+                // pushes the one that starts a line out of sight.
+                <div className="overflow-hidden text-sm text-muted-foreground">
+                  <p className="-ml-3.5 flex flex-wrap">
+                    {description.map((part, index) => (
+                      <span key={index} className="flex max-w-full min-w-0">
+                        <span className="w-3.5 shrink-0 text-center whitespace-pre">
+                          {index > 0 && " · "}
+                        </span>
+                        <span className="truncate">{part}</span>
+                      </span>
+                    ))}
+                  </p>
+                </div>
+              )
             )}
           </div>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
@@ -137,9 +156,7 @@ export function VacuumCard({
     summary.tone !== "active" && vacuum?.lastCleaned
       ? t.lastCleaned(vacuum.lastCleaned)
       : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter((part): part is string => !!part);
   const low = vacuum?.maintenance.items.filter((item) => item.flagged) ?? [];
   const alert = [
     summary.tone === "alert" ? summary.state : null,

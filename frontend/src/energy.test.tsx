@@ -255,6 +255,13 @@ describe("energy screen and loading", () => {
       expect(requests()).toHaveLength(0);
     },
   );
+  it("formats costs in the instance currency", async () => {
+    hass.config = { ...hass.config, currency: "CHF" };
+    await mount();
+    expect(container.textContent).toMatch(/CHF\s0\.80/);
+    expect(container.textContent).not.toContain("€");
+  });
+
   it("offers retry after a statistics failure", async () => {
     const original = hass.callWS;
     hass.callWS = vi.fn().mockImplementation(async (message) => {
@@ -416,6 +423,14 @@ describe("live energy flow", () => {
     expect(widths[0]).toBeGreaterThan(widths[1]);
     expect(widths[1]).toBeGreaterThan(widths[2]);
     expect(svg.querySelector('[role="button"]')).toBeNull();
+  });
+
+  it("prices the live flow in the instance currency", async () => {
+    hass.config = { ...hass.config, currency: "USD" };
+    plug("tv", "Living room", "TV", 92);
+    await mountLive();
+    expect(container.textContent).toContain("Plugs · $0.40/kWh");
+    expect(container.textContent).not.toContain("€");
   });
 
   it("truncates a long room name inside its card", async () => {
