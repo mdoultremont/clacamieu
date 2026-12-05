@@ -27,7 +27,7 @@ import {
   type ActivityTone,
 } from "../activity-view";
 import { navigate } from "../navigation";
-import { Tray, trayLine } from "./tray";
+import { Tray, TrayLine, trayLine } from "./tray";
 import { messages, type Messages } from "../i18n";
 import { useActivity } from "../use-activity";
 import { useCameraSnapshot } from "../use-camera-snapshot";
@@ -147,7 +147,7 @@ export function Security({
         </section>
       )}
       {view.cameras.length > 0 && (
-        <section aria-label={t.cameras} className="space-y-2">
+        <section aria-label={t.cameras} className="@container space-y-2">
           <h2 className="flex items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
             <Camera className="size-3.5" />
             {t.cameras}
@@ -258,7 +258,11 @@ function CameraStill({
         ref={button}
         aria-label={camera.name}
         onClick={onOpen}
-        className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${unavailable ? "min-h-12 gap-3 px-4 py-2 text-left" : "aspect-video justify-center text-muted-foreground"}`}
+        className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
+          unavailable
+            ? "min-h-12 gap-3 px-4 py-2 text-left @[32.75rem]:aspect-video @[32.75rem]:flex-col @[32.75rem]:justify-center @[32.75rem]:gap-1 @[32.75rem]:px-2 @[32.75rem]:py-0 @[32.75rem]:text-center @[32.75rem]:text-muted-foreground"
+            : "aspect-video justify-center text-muted-foreground"
+        }`}
       >
         {src && (
           <img
@@ -271,8 +275,10 @@ function CameraStill({
         )}
         {unavailable ? (
           <>
-            <Camera className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1">{camera.name}</span>
+            <Camera className="size-4 shrink-0 text-muted-foreground @[32.75rem]:size-5" />
+            <span className="min-w-0 flex-1 truncate @[32.75rem]:hidden">
+              {camera.name}
+            </span>
             <span className="text-xs text-muted-foreground">
               {messages(hass.language).unavailable}
             </span>
@@ -286,6 +292,11 @@ function CameraStill({
           )
         )}
       </button>
+      {unavailable && (
+        <TrayLine className="hidden @[32.75rem]:flex">
+          <span className="truncate">{camera.name}</span>
+        </TrayLine>
+      )}
     </Tray>
   );
 }
