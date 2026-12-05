@@ -421,6 +421,19 @@ describe("security controls", () => {
     );
     expect(container.querySelector("img")).toBeNull();
     expect(container.textContent).toContain("Unavailable");
+    const camerasSection = container.querySelector(
+      'section[aria-label="Cameras"]',
+    )!;
+    const cameraButton = camerasSection.querySelector<HTMLButtonElement>(
+      '[aria-label="Entry camera"]',
+    )!;
+    expect(camerasSection.className).toContain("@container");
+    expect(cameraButton.className).toContain("min-h-12");
+    expect(cameraButton.className).toContain("@[32.75rem]:aspect-video");
+    expect(cameraButton.nextElementSibling?.textContent).toBe("Entry camera");
+    expect(cameraButton.nextElementSibling?.className).toContain(
+      "@[32.75rem]:flex",
+    );
     await act(async () => vi.advanceTimersByTime(10_000));
     expect(container.querySelector("img")).toBeNull();
     await act(async () => vi.advanceTimersByTime(20_000));
