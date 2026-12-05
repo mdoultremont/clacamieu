@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
   Cloud,
@@ -13,7 +13,11 @@ import {
   Sun,
   Wind,
 } from "lucide-react";
-import { buildForecastView, type GardenView } from "../garden-view";
+import {
+  buildForecastView,
+  buildGardenView,
+  type GardenView,
+} from "../garden-view";
 import { messages } from "../i18n";
 import type { HassLike, ServiceAction } from "../types";
 import { ItemSection } from "./item-section";
@@ -56,18 +60,24 @@ function WeatherIcon({ state }: { state: string }) {
   );
 }
 
+/** Garden with its view built here, so Home loads without the garden model. */
+export function GardenScreen(
+  props: Omit<Parameters<typeof Garden>[0], "view">,
+) {
+  const view = useMemo(() => buildGardenView(props.hass), [props.hass]);
+  return <Garden {...props} view={view} />;
+}
+
 export function Garden({
   hass,
   view,
-  busy,
+  isBusy,
   onAction,
-  error,
 }: {
   hass: HassLike;
   view: GardenView;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => Promise<boolean>;
-  error: string | null;
 }) {
   const t = messages(hass.language);
   const [forecast, setForecast] = useState<unknown>(null);
@@ -139,11 +149,6 @@ export function Garden({
           </div>
         )}
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       {view.weather?.daily && (
         <ItemSection title={t.forecast}>
           {days.length > 0 ? (
@@ -228,7 +233,7 @@ export function Garden({
                       size="sm"
                       className="min-h-11"
                       aria-label={action.label}
-                      disabled={busy || !valve.available}
+                      disabled={isBusy(action.entityId) || !valve.available}
                       onClick={() => onAction(action)}
                     >
                       {action.service === "open_valve" ||

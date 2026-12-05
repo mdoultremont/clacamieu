@@ -41,6 +41,13 @@ function addSensor(
 }
 
 describe("comfort climate", () => {
+  it("includes a room measured only by dew point", () => {
+    const hass = climateFixture();
+    addSensor(hass, "sensor.a_dew_point", "11", "room_a", { device_class: "temperature" });
+    expect(buildComfortView(hass, automatic).rooms).toMatchObject([
+      { id: "room_a", temperature: null, dewPoint: 11 },
+    ]);
+  });
   it("never takes a derived dew point for the room temperature", () => {
     const hass = climateFixture();
     addSensor(hass, "sensor.a_climate_dew_point", "11", "room_a", {
@@ -93,7 +100,7 @@ describe("comfort climate", () => {
       ],
     };
     expect(buildComfortView(hass, config)).toMatchObject({
-      temperature: "21°C",
+      temperature: "21,0°",
       humidity: "60 %",
       rooms: [
         { id: "room_b", temperature: 22 },
@@ -108,18 +115,44 @@ describe("comfort climate", () => {
         ...automatic,
         rooms: [{ area_id: "room_a", hidden: true }, { area_id: "room_b" }],
       }).temperature,
-    ).toBe("24°C");
+    ).toBe("24,0°");
+  });
+  it("converts mixed units to the system unit before averaging", () => {
+    const hass = climateFixture();
+    hass.config = { unit_system: { temperature: "°C" } };
+    addSensor(hass, "sensor.a_temperature", "20", "room_a", {
+      device_class: "temperature",
+      unit_of_measurement: "°C",
+    });
+    addSensor(hass, "sensor.b_temperature", "68", "room_b", {
+      device_class: "temperature",
+      unit_of_measurement: "°F",
+    });
+    addSensor(hass, "sensor.b_climate_dew_point", "50", "room_b", {
+      unit_of_measurement: "°F",
+    });
+    const view = buildComfortView(hass, automatic);
+    expect(view.temperature).toBe("20,0°");
+    expect(view.rooms.map((room) => room.temperature)).toEqual([20, 20]);
+    expect(view.rooms[1]).toMatchObject({
+      temperatureUnit: "°C",
+      dewPoint: 10,
+      dewPointUnit: "°C",
+    });
+    // Without a system unit, the first room's unit is the common one.
+    delete hass.config;
+    expect(buildComfortView(hass, automatic).temperature).toBe("20,0°");
   });
   it.each([
     ["39.9", "Sec", false],
     ["40", "Confortable", false],
     ["60", "Confortable", false],
     ["60.1", "Humide", false],
-    ["70", "Humide", false],
+    ["70", "Très humide", true],
     ["70.1", "Très humide", true],
     ["unavailable", null, false],
   ])(
-    "labels humidity %s and flags only above 70",
+    "labels humidity %s and flags values from 70",
     (value, perception, problem) => {
       const hass = climateFixture();
       addSensor(hass, "sensor.humidity", String(value), "room_a", {
@@ -150,7 +183,7 @@ describe("comfort climate", () => {
     });
     const rooms = buildComfortView(hass, automatic).rooms;
     expect(rooms.map((room) => room.id)).not.toContain("outdoor");
-    expect(rooms[0].problems).toEqual(["Humidité élevée"]);
+    expect(rooms[0].problems).toEqual(["Humidité élevée", "CO₂ élevé"]);
     expect(rooms[1].problems).toEqual(["CO₂ élevé"]);
     expect(sortComfortRooms(rooms, "co2").map((r) => r.id)).toEqual([
       "room_b",
@@ -185,7 +218,7 @@ describe("comfort climate", () => {
     addSensor(hass, "sensor.b_humidity", "unavailable", "room_b", {
       device_class: "humidity",
     });
-    expect(buildComfortView(hass, automatic).rooms[1]).toMatchObject({
+    expect(buildComfortView({ ...hass }, automatic).rooms[1]).toMatchObject({
       id: "room_b",
       temperature: null,
       humidity: null,
@@ -246,7 +279,7 @@ describe("garden", () => {
     });
     expect(buildGardenView(hass).weather).toMatchObject({
       id: "weather.example",
-      temperature: "52°F",
+      temperature: "52,0°F",
       humidity: "86 %",
       condition: "Nuageux",
       daily: true,
@@ -340,8 +373,8 @@ describe("garden", () => {
     expect(view[0]).toMatchObject({
       day: "jeu.",
       condition: "Pluvieux",
-      high: "12°C",
-      low: "5°C",
+      high: "12,0°C",
+      low: "5,0°C",
     });
     expect(
       buildForecastView(

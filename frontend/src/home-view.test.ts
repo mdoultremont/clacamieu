@@ -6,7 +6,8 @@ import {
 } from "./home-view";
 import { parseDashboardConfig } from "./dashboard-config";
 import { vacuumSectionOrder } from "./vacuum-view";
-import { en, fr } from "./i18n";
+import { en } from "./locales/en";
+import { fr } from "./locales/fr";
 import type { HassEntity, HassLike, HomeData } from "./types";
 
 const now = new Date(2026, 9, 21, 18, 0);
@@ -585,10 +586,13 @@ describe("dashboard configuration", () => {
       }).home_cards.map((card) => card.type),
     ).toEqual(["alarm", "vacuum", "rooms"]);
     add(hass, entity("switch.plug", "on"), "", "plug");
-    const resolved = resolveDashboardConfig(hass, {
-      home_cards: null,
-      rooms: null,
-    });
+    const resolved = resolveDashboardConfig(
+      { ...hass },
+      {
+        home_cards: null,
+        rooms: null,
+      },
+    );
     expect(resolved.home_cards).toEqual([
       { id: "auto-alarm", type: "alarm", entity_id: "alarm_control_panel.a" },
       { id: "auto-vacuum", type: "vacuum", entity_id: "vacuum.a" },

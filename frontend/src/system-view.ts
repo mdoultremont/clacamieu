@@ -1,5 +1,5 @@
 import { buildDeviceHealth } from "./device-health";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import { entityArea } from "./room-sensors";
 import type { HassLike } from "./types";
 
@@ -17,7 +17,7 @@ export interface SystemView {
 export function buildSystemView(hass: HassLike, now: Date): SystemView {
   const t = messages(hass.language);
   const language = locale(hass.language);
-  const number = new Intl.NumberFormat(language, { maximumFractionDigits: 0 });
+  const number = numberFormatter(language, { maximumFractionDigits: 0 });
   const relative = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
   const view: SystemView = { unavailable: [], batteries: [], updates: [] };
   const areaName = (areaId: string | null) =>

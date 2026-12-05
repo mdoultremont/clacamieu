@@ -13,12 +13,14 @@ import {
 } from "lucide-react";
 import {
   Fragment,
+  lazy,
+  Suspense,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { cn } from "cn";
 import { energyTimeZone } from "../energy-view";
@@ -29,14 +31,8 @@ import type {
   ServiceAction,
   VacuumSection,
 } from "../types";
-import {
-  fitted,
-  panBy,
-  toggleZoom,
-  zoomAt,
-  type MapZoom,
-  type Point,
-} from "../map-zoom";
+import { useCameraSnapshot } from "../use-camera-snapshot";
+import { useMapZoom } from "../use-map-zoom";
 import { useRoomHistory } from "../use-room-history";
 import {
   buildVacuumView,
@@ -53,8 +49,8 @@ import {
 import { areaIcon } from "./area-icon";
 import { BackLink } from "./back-link";
 import { toneClass } from "./home-status";
+import { PartsLine } from "./parts-line";
 import { Tray } from "./tray";
-import { VacuumCustomization } from "./vacuum-customization";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -74,52 +70,48 @@ import {
   SelectValue,
 } from "./ui/select";
 
+const VacuumCustomization = lazy(() =>
+  import("./vacuum-customization").then((module) => ({
+    default: module.VacuumCustomization,
+  })),
+);
+
 type Act = (action: ServiceAction) => Promise<boolean>;
 
 export function Vacuum({
+  services,
+  servicesError,
   hass,
   config,
   now,
-  busy,
+  isBusy,
   onAction,
-  error,
   onMoreInfo,
   onCustomize,
 }: {
+  services: ServiceCatalog;
+  servicesError: boolean;
   hass: HassLike;
   config: DashboardConfig;
   now: Date;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
-  error: string | null;
   onMoreInfo: (entityId: string) => void;
   /** Saves the order of the page's sections; absent for non-admins. */
   onCustomize?: (sections: VacuumSection[]) => Promise<void>;
 }) {
   const t = messages(hass.language);
-  const [services, setServices] = useState<ServiceCatalog>({});
-  const [servicesError, setServicesError] = useState(false);
   const [selected, setSelected] = useState<readonly number[]>([]);
   const [orderError, setOrderError] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const latest = useRef(hass);
   latest.current = hass;
   const [tab, setTab] = useState<"list" | "map">("list");
-  useEffect(() => {
-    let current = true;
-    hass
-      .callWS<ServiceCatalog>({ type: "get_services" })
-      .then((value) => {
-        if (current) setServices(value);
-      })
-      .catch(() => {
-        if (current) setServicesError(true);
-      });
-    return () => {
-      current = false;
-    };
-  }, [hass.callWS]);
-  const view = buildVacuumView(hass, config, { services, now });
+
+  const view = useMemo(
+    () => buildVacuumView(hass, config, { services, now }),
+    [hass, config, services, now],
+  );
   const history = useRoomHistory(
     hass,
     view?.id ?? null,
@@ -132,20 +124,27 @@ export function Vacuum({
     energyTimeZone(hass),
     hass.language,
   );
-  const chosen = view
-    ? roomSelection(view.rooms, selected, view.tapOrder)
-    : [];
+  const chosen = view ? roomSelection(view.rooms, selected, view.tapOrder) : [];
   // The integration shows the new sequence at once but sends it to the robot
   // through a queue, while the clean goes out directly, so the clean waits for
   // the write to leave the queue. A rejected write is only logged there.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const confirmOrder = async (ids: number[]) => {
     setConfirming(true);
     await new Promise((resolve) => window.setTimeout(resolve, 3_000));
-    setConfirming(false);
+    // The clean still goes out after leaving the page; only the page's own
+    // state stays untouched.
+    if (mounted.current) setConfirming(false);
     const sequence =
       view && latest.current.states[view.id]?.attributes.cleaning_sequence;
     if (Array.isArray(sequence) && followsOrder(sequence, ids)) return true;
-    setOrderError(true);
+    if (mounted.current) setOrderError(true);
     return false;
   };
   const ranks = new Map(chosen.map((room, index) => [room.id, index + 1]));
@@ -185,7 +184,10 @@ export function Vacuum({
                           size="icon"
                           className="size-11 shrink-0 rounded-full"
                           aria-label={shortcut.action.label}
-                          disabled={busy || !shortcut.available}
+                          disabled={
+                            isBusy(shortcut.action.entityId) ||
+                            !shortcut.available
+                          }
                           onClick={() => onAction(shortcut.action)}
                         >
                           <Play />
@@ -253,7 +255,7 @@ export function Vacuum({
                 view={view}
                 chosen={chosen}
                 language={hass.language}
-                busy={busy || confirming}
+                isBusy={(id) => isBusy(id) || (id === view.id && confirming)}
                 onAction={(action) => {
                   setOrderError(false);
                   return onAction(action);
@@ -271,7 +273,7 @@ export function Vacuum({
                 <MaintenanceTray
                   maintenance={view.maintenance}
                   language={hass.language}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               </Section>
@@ -305,9 +307,7 @@ export function Vacuum({
                       <p className="truncate font-medium">
                         {view.station.ready ? t.stationReady : t.stationCheck}
                       </p>
-                      <p className="truncate text-sm text-muted-foreground">
-                        {view.station.parts}
-                      </p>
+                      <PartsLine parts={view.station.parts} />
                     </div>
                   </div>
                 </Tray>
@@ -329,12 +329,12 @@ export function Vacuum({
                     {view.statistics.map((stat) => (
                       <div
                         key={stat.id}
-                        className="min-w-0 px-3 first:pl-0 last:pr-0"
+                        className="flex min-w-0 flex-col justify-between gap-1 px-3 first:pl-0 last:pr-0"
                       >
                         <dt className="text-xs text-pretty text-muted-foreground">
                           {stat.name}
                         </dt>
-                        <dd className="text-lg font-semibold tracking-tight text-pretty tabular-nums">
+                        <dd className="text-lg font-semibold text-pretty tabular-nums">
                           {stat.value}
                         </dd>
                       </div>
@@ -347,6 +347,7 @@ export function Vacuum({
         ),
       }
     : null;
+  const [customizationOpened, setCustomizationOpened] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   return (
     <>
@@ -363,16 +364,19 @@ export function Vacuum({
               className="size-11 shrink-0 text-muted-foreground"
               aria-label={t.customizeVacuum}
               title={t.customizeVacuum}
-              onClick={() => setCustomizing(true)}
+              onClick={() => {
+                setCustomizationOpened(true);
+                setCustomizing(true);
+              }}
             >
               <SlidersHorizontal />
             </Button>
           )}
         </div>
       </header>
-      {(error || orderError) && (
+      {orderError && (
         <p className="error" role="alert">
-          {error ?? t.vacuumOrderError}
+          {t.vacuumOrderError}
         </p>
       )}
       {servicesError && (
@@ -387,7 +391,7 @@ export function Vacuum({
           <StatusTray
             view={view}
             language={hass.language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
           {vacuumSectionOrder(config.vacuum).map((section) => (
@@ -395,14 +399,16 @@ export function Vacuum({
           ))}
         </>
       )}
-      {onCustomize && (
-        <VacuumCustomization
-          order={vacuumSectionOrder(config.vacuum)}
-          language={hass.language}
-          open={customizing}
-          onOpenChange={setCustomizing}
-          onSave={onCustomize}
-        />
+      {onCustomize && customizationOpened && (
+        <Suspense fallback={null}>
+          <VacuumCustomization
+            order={vacuumSectionOrder(config.vacuum)}
+            language={hass.language}
+            open={customizing}
+            onOpenChange={setCustomizing}
+            onSave={onCustomize}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -463,15 +469,19 @@ const controlIcons: Record<
 function StatusTray({
   view,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   view: VacuumView;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
 }) {
   const t = messages(language);
+  const quick =
+    (view.phase === "docked" || view.phase === "idle") &&
+    (view.shortcuts.find((shortcut) => shortcut.available)?.action ??
+      view.start);
   const control = (action: VacuumView["controls"][number], index: number) => {
     const Icon = controlIcons[action.service];
     return view.underway ? (
@@ -479,7 +489,7 @@ function StatusTray({
         key={action.service}
         variant={index === 0 ? "default" : "outline"}
         className="h-11 flex-1"
-        disabled={busy || !view.available}
+        disabled={isBusy(view.id) || !view.available}
         onClick={() => onAction(action)}
       >
         <Icon />
@@ -490,15 +500,22 @@ function StatusTray({
         key={action.service}
         variant="outline"
         size="icon"
-        className="size-11"
+        className="size-11 shrink-0"
         aria-label={action.label}
-        disabled={busy || !view.available}
+        title={action.label}
+        disabled={isBusy(view.id) || !view.available}
         onClick={() => onAction(action)}
       >
         <Icon />
       </Button>
     );
   };
+  // At the base, the battery and the last clean each read whole.
+  const parts = view.underway
+    ? []
+    : [view.battery, view.lastCleaned && t.lastCleaned(view.lastCleaned)].filter(
+        (part): part is string => !!part,
+      );
   return (
     <Tray alert={view.error && <span className="truncate">{view.error}</span>}>
       <div className="tray-card space-y-3 p-4">
@@ -513,13 +530,16 @@ function StatusTray({
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{view.state}</p>
-            {view.details && (
-              <p className="truncate text-sm text-muted-foreground tabular-nums">
-                {view.details}
-              </p>
+            {parts.length > 0 ? (
+              <PartsLine parts={parts} className="tabular-nums" />
+            ) : (
+              view.details && (
+                <p className="line-clamp-2 text-sm text-pretty text-muted-foreground tabular-nums">
+                  {view.details}
+                </p>
+              )
             )}
           </div>
-          {!view.underway && view.controls.map(control)}
         </div>
         {view.progress !== null && (
           <div className="space-y-1.5">
@@ -534,8 +554,23 @@ function StatusTray({
             </p>
           </div>
         )}
-        {view.underway && view.controls.length > 0 && (
-          <div className="flex gap-2">{view.controls.map(control)}</div>
+        {/* The actions take their own row, so the status keeps the full width. */}
+        {(quick || view.controls.length > 0) && (
+          <div className="flex gap-2">
+            {quick && (
+              <Button
+                className="h-11 min-w-0 flex-1"
+                aria-label={quick.label}
+                title={quick.label}
+                disabled={isBusy(quick.entityId) || isBusy(view.id)}
+                onClick={() => onAction(quick)}
+              >
+                <Play />
+                <span className="truncate">{quick.label}</span>
+              </Button>
+            )}
+            {view.controls.map(control)}
+          </div>
         )}
       </div>
     </Tray>
@@ -559,7 +594,12 @@ function RoomViewSwitch({
       onValueChange={(value) => onTab(value as "list" | "map")}
     >
       {(["list", "map"] as const).map((value) => (
-        <SegmentedItem key={value} value={value} className="h-7 px-3 text-xs">
+        <SegmentedItem
+          key={value}
+          value={value}
+          // The pill stays small; its tap area reaches 44 px.
+          className="relative h-7 px-3 text-xs after:absolute after:inset-x-0 after:-inset-y-2"
+        >
           {value === "list" ? t.roomList : t.vacuumMap}
         </SegmentedItem>
       ))}
@@ -701,52 +741,22 @@ function TaskList({ view, language }: { view: VacuumView; language: string }) {
   );
 }
 
-/** Reloads the camera picture every ten seconds while it is on screen. */
-function useCameraPicture(
-  camera: NonNullable<VacuumView["camera"]>,
-  ref: RefObject<HTMLElement | null>,
-) {
-  const [stamp, setStamp] = useState(Date.now());
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    let visible = false;
-    let timer: number | undefined;
-    const refresh = () => {
-      setFailed(false);
-      setStamp(Date.now());
-    };
-    const schedule = () => {
-      window.clearInterval(timer);
-      if (visible && document.visibilityState === "visible") {
-        refresh();
-        timer = window.setInterval(refresh, 10_000);
-      }
-    };
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      schedule();
-    });
-    observer.observe(element);
-    document.addEventListener("visibilitychange", schedule);
-    return () => {
-      observer.disconnect();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", schedule);
-    };
-  }, [camera.id]);
-  const src = camera.picture
-    ? `${camera.picture}${camera.picture.includes("?") ? "&" : "?"}_maison=${stamp}`
-    : null;
-  return { src: failed ? null : src, onError: () => setFailed(true) };
-}
-
-function MapUnavailable({ language }: { language: string }) {
+/** Holds the map's place while its first picture loads. */
+function MapUnavailable({
+  language,
+  loading,
+}: {
+  language: string;
+  loading: boolean;
+}) {
   return (
     <span className="flex min-h-40 items-center justify-center gap-2 p-4 text-sm text-muted-foreground">
-      <MapPin className="size-4 shrink-0" />
-      {messages(language).vacuumMapUnavailable}
+      {!loading && (
+        <>
+          <MapPin className="size-4 shrink-0" />
+          {messages(language).vacuumMapUnavailable}
+        </>
+      )}
     </span>
   );
 }
@@ -762,7 +772,7 @@ function PlainMap({
 }) {
   const t = messages(language);
   const ref = useRef<HTMLButtonElement>(null);
-  const picture = useCameraPicture(camera, ref);
+  const picture = useCameraSnapshot(camera.picture, ref);
   return (
     <Section title={t.vacuumMap}>
       <Tray>
@@ -773,15 +783,16 @@ function PlainMap({
           onClick={() => onMoreInfo(camera.id)}
           aria-label={t.vacuumMap}
         >
-          {picture.src ? (
+          {picture.src && !picture.unavailable ? (
             <img
               src={picture.src}
               alt={t.vacuumMap}
               className="max-h-80 w-full object-contain"
+              onLoad={picture.onLoad}
               onError={picture.onError}
             />
           ) : (
-            <MapUnavailable language={language} />
+            <MapUnavailable language={language} loading={!picture.unavailable} />
           )}
         </button>
       </Tray>
@@ -802,8 +813,8 @@ function RoomMap({
 }) {
   const t = messages(language);
   const ref = useRef<HTMLDivElement>(null);
-  const picture = useCameraPicture(camera, ref);
-  const zoom = useMapZoom(ref, picture.src !== null);
+  const picture = useCameraSnapshot(camera.picture, ref);
+  const zoom = useMapZoom(ref, picture.src !== null && !picture.unavailable);
   const [size, setSize] = useState<NaturalSize | null>(null);
   return (
     <Tray>
@@ -812,7 +823,7 @@ function RoomMap({
         className="tray-card relative overflow-hidden select-none"
         style={{ touchAction: zoom.scale > 1 ? "none" : "pan-y" }}
       >
-        {picture.src ? (
+        {picture.src && !picture.unavailable ? (
           <div
             className="relative origin-top-left"
             style={{
@@ -826,6 +837,7 @@ function RoomMap({
               className="block w-full"
               onError={picture.onError}
               onLoad={(event) => {
+                picture.onLoad();
                 const { naturalWidth: width, naturalHeight: height } =
                   event.currentTarget;
                 setSize((current) =>
@@ -838,172 +850,11 @@ function RoomMap({
             {size && children(size, zoom.scale)}
           </div>
         ) : (
-          <MapUnavailable language={language} />
+          <MapUnavailable language={language} loading={!picture.unavailable} />
         )}
       </div>
     </Tray>
   );
-}
-
-/**
- * Pinch or Ctrl+scroll zooms the map inside its frame, a drag or scroll pans a
- * zoomed map, and a double tap toggles between the fitted map and a closer look.
- * A fitted map leaves vertical drags to the page.
- */
-export function useMapZoom(
-  ref: RefObject<HTMLElement | null>,
-  enabled: boolean,
-  /** Returns the map to its fit whenever this value changes. */
-  resetKey?: unknown,
-): MapZoom {
-  const [zoom, setZoom] = useState(fitted);
-  useEffect(() => {
-    const element = ref.current;
-    setZoom(fitted);
-    if (!element || !enabled) return;
-    let current = fitted;
-    const update = (next: (zoom: MapZoom) => MapZoom) => {
-      current = next(current);
-      setZoom(current);
-    };
-    const frame = () => ({
-      width: element.clientWidth,
-      height: element.clientHeight,
-    });
-    const local = (event: PointerEvent | WheelEvent): Point => {
-      const box = element.getBoundingClientRect();
-      return { x: event.clientX - box.left, y: event.clientY - box.top };
-    };
-    const pointers = new Map<number, Point>();
-    let start: Point | null = null;
-    let moved = false;
-    let lastTap: { time: number; point: Point } | null = null;
-
-    const down = (event: PointerEvent) => {
-      // A mouse released outside the frame never sent its pointerup here.
-      if (event.pointerType !== "touch") pointers.clear();
-      pointers.set(event.pointerId, local(event));
-      if (pointers.size === 1) {
-        start = local(event);
-        moved = false;
-      }
-    };
-    const move = (event: PointerEvent) => {
-      const previous = pointers.get(event.pointerId);
-      if (!previous) return;
-      if (event.pointerType !== "touch" && event.buttons === 0) {
-        up(event);
-        return;
-      }
-      const point = local(event);
-      if (pointers.size === 2) {
-        const [a, b] = [...pointers.values()];
-        pointers.set(event.pointerId, point);
-        const [c, d] = [...pointers.values()];
-        const before = Math.hypot(a.x - b.x, a.y - b.y);
-        const after = Math.hypot(c.x - d.x, c.y - d.y);
-        const from = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        const to = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
-        if (!moved) {
-          moved = true;
-          for (const id of pointers.keys()) element.setPointerCapture(id);
-        }
-        update((zoom) =>
-          panBy(
-            zoomAt(zoom, before ? after / before : 1, to, frame()),
-            { x: to.x - from.x, y: to.y - from.y },
-            frame(),
-          ),
-        );
-        return;
-      }
-      pointers.set(event.pointerId, point);
-      if (pointers.size !== 1 || current.scale === 1 || !start) return;
-      if (!moved) {
-        if (Math.hypot(point.x - start.x, point.y - start.y) < 6) return;
-        moved = true;
-        element.setPointerCapture(event.pointerId);
-      }
-      update((zoom) =>
-        panBy(
-          zoom,
-          { x: point.x - previous.x, y: point.y - previous.y },
-          frame(),
-        ),
-      );
-    };
-    const up = (event: PointerEvent) => {
-      if (!pointers.delete(event.pointerId) || pointers.size) return;
-      if (moved) window.setTimeout(() => (moved = false));
-      const tapped =
-        event.type === "pointerup" &&
-        !moved &&
-        !(event.target as Element).closest("button, [role='button']");
-      if (!tapped) return;
-      const point = local(event);
-      if (
-        lastTap &&
-        event.timeStamp - lastTap.time < 300 &&
-        Math.hypot(point.x - lastTap.point.x, point.y - lastTap.point.y) < 30
-      ) {
-        lastTap = null;
-        update((zoom) => toggleZoom(zoom, point, frame()));
-      } else lastTap = { time: event.timeStamp, point };
-    };
-    // A drag that ends on a room pin moves the map; it does not choose the room.
-    const click = (event: MouseEvent) => {
-      if (!moved) return;
-      event.stopPropagation();
-      event.preventDefault();
-    };
-    const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault();
-        update((zoom) =>
-          zoomAt(zoom, Math.exp(-event.deltaY / 100), local(event), frame()),
-        );
-      } else if (current.scale > 1) {
-        const next = panBy(
-          current,
-          { x: -event.deltaX, y: -event.deltaY },
-          frame(),
-        );
-        // At the map's edge the page scrolls instead.
-        if (next.x === current.x && next.y === current.y) return;
-        event.preventDefault();
-        update(() => next);
-      }
-    };
-    // Focusing an off-screen pin scrolls the clipped frame; pan there instead.
-    const scroll = () => {
-      const offset = { x: -element.scrollLeft, y: -element.scrollTop };
-      element.scrollLeft = 0;
-      element.scrollTop = 0;
-      update((zoom) => panBy(zoom, offset, frame()));
-    };
-    const resize = new ResizeObserver(() =>
-      update((zoom) => panBy(zoom, { x: 0, y: 0 }, frame())),
-    );
-    resize.observe(element);
-    element.addEventListener("scroll", scroll);
-    element.addEventListener("pointerdown", down);
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerup", up);
-    element.addEventListener("pointercancel", up);
-    element.addEventListener("click", click, true);
-    element.addEventListener("wheel", wheel, { passive: false });
-    return () => {
-      resize.disconnect();
-      element.removeEventListener("scroll", scroll);
-      element.removeEventListener("pointerdown", down);
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerup", up);
-      element.removeEventListener("pointercancel", up);
-      element.removeEventListener("click", click, true);
-      element.removeEventListener("wheel", wheel);
-    };
-  }, [ref, enabled, resetKey]);
-  return zoom;
 }
 
 function RoomPins({
@@ -1060,7 +911,7 @@ function CleaningTray({
   view,
   chosen,
   language,
-  busy,
+  isBusy,
   onAction,
   onConfirmOrder,
   onClear,
@@ -1068,7 +919,7 @@ function CleaningTray({
   view: VacuumView;
   chosen: VacuumRoom[];
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
   onConfirmOrder: (ids: number[]) => Promise<boolean>;
   onClear: () => void;
@@ -1090,7 +941,7 @@ function CleaningTray({
             <button
               type="button"
               className="-my-1.5 -mr-1 shrink-0 rounded-md px-1.5 py-1.5 font-medium text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
-              disabled={busy}
+              disabled={isBusy(view.id)}
               onClick={onClear}
             >
               {t.clearSelection}
@@ -1111,7 +962,7 @@ function CleaningTray({
               <Select
                 key={setting.id}
                 value={setting.value}
-                disabled={busy || !setting.available}
+                disabled={isBusy(setting.id) || !setting.available}
                 onValueChange={(value) => {
                   const option = setting.options.find(
                     (option) => option.value === value,
@@ -1146,7 +997,7 @@ function CleaningTray({
         {action && (
           <Button
             className="h-11 w-full"
-            disabled={busy || !view.available}
+            disabled={isBusy(view.id) || !view.available}
             onClick={async () => {
               for (const step of actions) {
                 if (!(await onAction(step))) return;
@@ -1171,12 +1022,12 @@ function CleaningTray({
 function MaintenanceTray({
   maintenance,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   maintenance: VacuumView["maintenance"];
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: Act;
 }) {
   const t = messages(language);
@@ -1224,7 +1075,7 @@ function MaintenanceTray({
                   size="sm"
                   className="h-9 shrink-0"
                   aria-label={item.reset.label}
-                  disabled={busy}
+                  disabled={isBusy(item.reset.entityId)}
                   onClick={() => setConfirm(item)}
                 >
                   <Check />
@@ -1247,7 +1098,7 @@ function MaintenanceTray({
       <AlertDialog
         open={!!confirm}
         onOpenChange={(open) => {
-          if (!open && !busy) setConfirm(null);
+          if (!open && !(confirm?.reset && isBusy(confirm.reset.entityId))) setConfirm(null);
         }}
       >
         <AlertDialogContent>
@@ -1258,9 +1109,9 @@ function MaintenanceTray({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>{t.cancel}</AlertDialogCancel>
+            <AlertDialogCancel disabled={!!confirm?.reset && isBusy(confirm.reset.entityId)}>{t.cancel}</AlertDialogCancel>
             <Button
-              disabled={busy}
+              disabled={!!confirm?.reset && isBusy(confirm.reset.entityId)}
               onClick={async () => {
                 if (confirm?.reset && (await onAction(confirm.reset)))
                   setConfirm(null);

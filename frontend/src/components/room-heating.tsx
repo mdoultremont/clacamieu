@@ -1,4 +1,4 @@
-import { Flame, Minus, Plus, Power, Thermometer } from "lucide-react";
+import { Flame, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { messages } from "../i18n";
@@ -10,6 +10,7 @@ import {
   type RoomHeater,
 } from "../room-heating";
 import type { ServiceAction } from "../types";
+import { heaterStatusLabel } from "./room-heater-chip";
 import { RouteLink } from "./route-link";
 import { Tray } from "./tray";
 import {
@@ -22,21 +23,13 @@ import {
 } from "./ui/drawer";
 
 type ActionProps = {
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 };
 
 const STEP_DEBOUNCE_MS = 350;
-
-function heaterStatusLabel(heater: RoomHeater, language: string): string {
-  const t = messages(language);
-  if (!heater.available) return t.unavailable;
-  if (heater.off) return t.heatingOff;
-  if (heater.heating) return t.heatingActive;
-  if (heater.away) return t.heatingAway;
-  if (heater.hvacAction === "idle") return t.heatingIdle;
-  return t.heatingOn;
-}
+/** How long a sent target stands in for a valve that stays silent. */
+const COMMIT_SETTLE_MS = 30_000;
 
 function modeLabel(mode: HeaterModeOption["key"], language: string): string {
   const t = messages(language);
@@ -71,14 +64,24 @@ function useOptimisticTarget(
   const [pending, setPending] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<{ value: number; dir: "up" | "down" } | null>(null);
+  // The target last sent, which the valve has yet to report. Steps build on it.
+  const committed = useRef<number | null>(null);
+  const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
+
+  const forgetCommit = () => {
+    if (settle.current) clearTimeout(settle.current);
+    settle.current = null;
+    committed.current = null;
+  };
 
   const cancel = () => {
     if (timer.current) {
       clearTimeout(timer.current);
       timer.current = null;
     }
+    forgetCommit();
     pendingRef.current = null;
     setPending(null);
   };
@@ -88,6 +91,8 @@ function useOptimisticTarget(
       cancel();
       return;
     }
+    // The valve spoke, so its target is the truth again.
+    forgetCommit();
     if (!timer.current) {
       setPending(null);
       pendingRef.current = null;
@@ -96,6 +101,7 @@ function useOptimisticTarget(
 
   useEffect(
     () => () => {
+      if (settle.current) clearTimeout(settle.current);
       if (timer.current) {
         clearTimeout(timer.current);
         timer.current = null;
@@ -125,7 +131,8 @@ function useOptimisticTarget(
   const canStepUp = higher !== null && higher > effective!;
 
   const step = (direction: "up" | "down") => {
-    const base = pendingRef.current?.value ?? heater.targetTemperature;
+    const base =
+      pendingRef.current?.value ?? committed.current ?? heater.targetTemperature;
     if (!heater.available || heater.off || base === null) return;
     const rawNext =
       direction === "up"
@@ -139,17 +146,22 @@ function useOptimisticTarget(
       timer.current = null;
       const commit = pendingRef.current;
       pendingRef.current = null;
-      if (commit) {
-        Promise.resolve(
-          onActionRef.current(
-            buildSetTemperatureAction(heater, commit.value, commit.dir, language),
-          ),
-        ).then((ok) => {
-          if (ok === false && !timer.current) {
-            setPending(null);
-          }
-        });
-      }
+      if (!commit) return;
+      const release = () => {
+        if (committed.current !== commit.value) return;
+        forgetCommit();
+        if (!timer.current) setPending(null);
+      };
+      committed.current = commit.value;
+      if (settle.current) clearTimeout(settle.current);
+      settle.current = setTimeout(release, COMMIT_SETTLE_MS);
+      Promise.resolve(
+        onActionRef.current(
+          buildSetTemperatureAction(heater, commit.value, commit.dir, language),
+        ),
+      ).then((ok) => {
+        if (ok === false) release();
+      });
     }, STEP_DEBOUNCE_MS);
   };
 
@@ -188,7 +200,7 @@ function StatusPill({
 function ModeBar({
   modes,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   modes: HeaterModeOption[];
@@ -207,7 +219,7 @@ function ModeBar({
           key={option.key}
           type="button"
           aria-pressed={option.active}
-          disabled={busy || option.active || option.disabled}
+          disabled={isBusy(option.action.entityId) || option.active || option.disabled}
           onClick={() => onAction(option.action)}
           className={cn(
             "min-h-10 flex-1 rounded-[8px] px-2 text-[0.8125rem] outline-none transition-[background-color,color,box-shadow] focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-default",
@@ -224,63 +236,30 @@ function ModeBar({
   );
 }
 
-function summarizeHeaters(heaters: RoomHeater[], language: string) {
-  const t = messages(language);
-  const available = heaters.filter((h) => h.available);
-  if (!available.length) {
-    return {
-      heating: false,
-      off: false,
-      unavailable: true,
-      text: "—",
-    };
-  }
-  const anyHeating = available.some((h) => h.heating);
-  const allOff = available.every((h) => h.off);
-  const primary =
-    available.find((h) => h.heating) ??
-    available.find((h) => !h.off) ??
-    available[0];
-  const baseText = allOff
-    ? t.heatingOff
-    : primary.targetDisplay !== null
-      ? `→ ${primary.targetDisplay}°`
-      : heaterStatusLabel(primary, language);
-  const text =
-    heaters.length > 1 && !allOff ? `${baseText} · ${heaters.length}` : baseText;
-  return {
-    heating: anyHeating,
-    off: allOff,
-    unavailable: false,
-    text,
-  };
-}
-
 /**
- * Compact heating target chip for Home tiles and Pièces large cards.
- * Tapping opens a bottom drawer with large +/- controls and mode selection.
+ * The bottom drawer a heating chip opens: large +/- controls and the modes
+ * of each heater in the room.
  */
-export function RoomHeaterChip({
+export function RoomHeaterDrawer({
   roomId,
   roomName,
   roomTemperature,
   heaters,
   language,
-  busy,
+  isBusy,
   onAction,
-  className,
+  open,
+  onOpenChange,
 }: {
   roomId: string;
   roomName: string;
   roomTemperature: string | null;
   heaters: RoomHeater[];
   language: string;
-  className?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 } & ActionProps) {
-  const [open, setOpen] = useState(false);
-  if (!heaters.length) return null;
   const t = messages(language);
-  const summary = summarizeHeaters(heaters, language);
   const single = heaters.length === 1 ? heaters[0] : null;
   const showValveTemp =
     single &&
@@ -298,108 +277,84 @@ export function RoomHeaterChip({
       : "";
 
   return (
-    <>
-      <button
-        type="button"
-        aria-label={`${t.heatingControls(roomName)} (${summary.text})`}
-        onClick={() => setOpen(true)}
-        className={cn(
-          "relative z-20 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums outline-none transition-[background-color,color,scale] focus-visible:ring-[3px] focus-visible:ring-ring/50 active:scale-95 after:absolute after:-inset-x-1.5 after:-inset-y-2.5 after:content-['']",
-          summary.heating
-            ? "border-heat/20 bg-heat-soft text-heat"
-            : "border-border/60 bg-muted text-muted-foreground",
-          summary.unavailable && "opacity-60",
-          className,
-        )}
-      >
-        {summary.heating ? (
-          <Flame className="size-3.5 shrink-0" aria-hidden />
-        ) : summary.off ? (
-          <Power className="size-3.5 shrink-0" aria-hidden />
-        ) : (
-          <Thermometer className="size-3.5 shrink-0" aria-hidden />
-        )}
-        <span>{summary.text}</span>
-      </button>
-      <Drawer open={open} onOpenChange={setOpen}>
-        <DrawerContent className="config-drawer">
-          <DrawerHeader className="group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <DrawerTitle className="truncate text-base">
-                  {roomName}
-                </DrawerTitle>
-                {subtitle && (
-                  <DrawerDescription className="mt-0.5 tabular-nums">
-                    {subtitle}
-                  </DrawerDescription>
-                )}
-              </div>
-              {single && <StatusPill heater={single} language={language} />}
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      <DrawerContent className="config-drawer">
+        <DrawerHeader className="group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <DrawerTitle className="truncate text-base">
+                {roomName}
+              </DrawerTitle>
+              {subtitle && (
+                <DrawerDescription className="mt-0.5 tabular-nums">
+                  {subtitle}
+                </DrawerDescription>
+              )}
             </div>
-          </DrawerHeader>
-          <DrawerBody>
-            {single ? (
-              <DrawerHeaterControls
-                heater={single}
-                language={language}
-                busy={busy}
-                onAction={onAction}
-              />
-            ) : (
-              <div className="space-y-3">
-                {heaters.map((heater) => (
-                  <div
-                    key={heater.id}
-                    className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="line-clamp-2 font-medium">
-                          {heater.name}
-                        </p>
-                        {heater.currentDisplay !== null &&
-                          !sameTemperature(
-                            roomTemperature,
-                            heater.currentTemperature,
-                          ) && (
-                            <p className="text-xs tabular-nums text-muted-foreground">
-                              {t.heatingValveTemp(heater.currentDisplay)}
-                            </p>
-                          )}
-                      </div>
-                      <StatusPill heater={heater} language={language} />
+            {single && <StatusPill heater={single} language={language} />}
+          </div>
+        </DrawerHeader>
+        <DrawerBody>
+          {single ? (
+            <DrawerHeaterControls
+              heater={single}
+              language={language}
+              isBusy={isBusy}
+              onAction={onAction}
+            />
+          ) : (
+            <div className="space-y-3">
+              {heaters.map((heater) => (
+                <div
+                  key={heater.id}
+                  className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="line-clamp-2 font-medium">
+                        {heater.name}
+                      </p>
+                      {heater.currentDisplay !== null &&
+                        !sameTemperature(
+                          roomTemperature,
+                          heater.currentTemperature,
+                        ) && (
+                          <p className="text-xs tabular-nums text-muted-foreground">
+                            {t.heatingValveTemp(heater.currentDisplay)}
+                          </p>
+                        )}
                     </div>
-                    <DrawerHeaterControls
-                      heater={heater}
-                      language={language}
-                      busy={busy}
-                      onAction={onAction}
-                    />
+                    <StatusPill heater={heater} language={language} />
                   </div>
-                ))}
-              </div>
-            )}
-            <div className="text-center">
-              <RouteLink
-                route={{ screen: "room", areaId: roomId }}
-                onClick={() => setOpen(false)}
-                className="inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {t.heatingOpenRoom}
-              </RouteLink>
+                  <DrawerHeaterControls
+                    heater={heater}
+                    language={language}
+                    isBusy={isBusy}
+                    onAction={onAction}
+                  />
+                </div>
+              ))}
             </div>
-          </DrawerBody>
-        </DrawerContent>
-      </Drawer>
-    </>
+          )}
+          <div className="text-center">
+            <RouteLink
+              route={{ screen: "room", areaId: roomId }}
+              onClick={() => onOpenChange(false)}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {t.heatingOpenRoom}
+            </RouteLink>
+          </div>
+        </DrawerBody>
+      </DrawerContent>
+    </Drawer>
   );
 }
 
 function DrawerHeaterControls({
   heater,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   heater: RoomHeater;
@@ -455,7 +410,7 @@ function DrawerHeaterControls({
       <ModeBar
         modes={heater.modes}
         language={language}
-        busy={busy}
+        isBusy={isBusy}
         onAction={(action) => {
           stepper.cancel();
           return onAction(action);
@@ -471,7 +426,7 @@ function DrawerHeaterControls({
 export function RoomHeatingSection({
   heaters,
   language,
-  busy,
+  isBusy,
   onAction,
   onMoreInfo,
 }: {
@@ -492,7 +447,7 @@ export function RoomHeatingSection({
             key={heater.id}
             heater={heater}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
             onMoreInfo={onMoreInfo}
           />
@@ -505,7 +460,7 @@ export function RoomHeatingSection({
 function RoomHeaterCard({
   heater,
   language,
-  busy,
+  isBusy,
   onAction,
   onMoreInfo,
 }: {
@@ -572,7 +527,7 @@ function RoomHeaterCard({
         <ModeBar
           modes={heater.modes}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={(action) => {
             stepper.cancel();
             return onAction(action);

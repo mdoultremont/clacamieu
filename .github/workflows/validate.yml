@@ -56,5 +56,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: node frontend/scripts/check-bundle.mjs
+        working-directory: .
       - run: git diff --exit-code -- custom_components/clacamieu/frontend/dist
         working-directory: .

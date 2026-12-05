@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Security } from "./components/security";
 import { DevelopmentWriteBlocked } from "./dev-hass";
 import { PortalContainerContext } from "./portal-container";
+import { useActivity } from "./use-activity";
 import { buildSecurityView } from "./security-view";
 import type { HassLike } from "./types";
 
@@ -94,6 +95,140 @@ async function enterCode(code: string) {
 }
 
 describe("security controls", () => {
+  it("lifts what is open above the cameras and shows its whole name", async () => {
+    const hass = fixture();
+    const sensor = (id: string, name: string, state: string) => {
+      hass.states[id] = {
+        entity_id: id,
+        state,
+        attributes: { friendly_name: name, device_class: "window" },
+        last_changed: "2026-10-21T15:00:00Z",
+        last_updated: "2026-10-21T15:00:00Z",
+        context: { id: "test", parent_id: null, user_id: null },
+      };
+    };
+    sensor("binary_sensor.bedroom_right", "Bedroom right-hand window", "on");
+    sensor("binary_sensor.office", "Office window", "off");
+    sensor("binary_sensor.garage", "Garage door", "unavailable");
+    await mount(hass);
+    const sections = [...container.querySelectorAll("section")];
+    const attention = container.querySelector("[data-attention]")!;
+    const cameras = container.querySelector('section[aria-label="Cameras"]')!;
+    expect(sections.indexOf(attention as HTMLElement)).toBeLessThan(
+      sections.indexOf(cameras as HTMLElement),
+    );
+    expect(attention.querySelector("h2")?.textContent).toBe("Needs attention");
+    expect(attention.textContent).toContain("Bedroom right-hand window");
+    expect(attention.textContent).not.toContain("Office window");
+    expect(attention.querySelector("summary")?.textContent).toBe(
+      "1 unavailable",
+    );
+    expect(attention.querySelector("details")?.textContent).toContain(
+      "Garage door",
+    );
+    // The unavailable door shows once, in the fold, and not under Openings.
+    expect(container.textContent!.split("Garage door")).toHaveLength(2);
+    const name = [...attention.querySelectorAll("span")].find(
+      (span) => span.textContent === "Bedroom right-hand window",
+    )!;
+    expect(name.className).toContain("line-clamp-2");
+    expect(name.className).not.toContain("truncate");
+    // The open window shows once, and the closed one stays under Openings.
+    expect(
+      container.textContent!.split("Bedroom right-hand window"),
+    ).toHaveLength(2);
+    const openings = sections.find(
+      (section) => section.querySelector("h2")?.textContent === "Openings",
+    )!;
+    expect(openings.textContent).toContain("Office window");
+    expect(openings.textContent).toContain("1 open");
+  });
+  it("folds the unavailable sensors of every group into one styled line", async () => {
+    const hass = fixture();
+    for (const [id, name, deviceClass, state] of [
+      ["binary_sensor.garage", "Garage door", "door", "unavailable"],
+      ["binary_sensor.sink", "Sink leak", "moisture", "unknown"],
+      ["binary_sensor.smoke", "Hall smoke", "smoke", "unavailable"],
+      ["binary_sensor.bath", "Bath leak", "moisture", "off"],
+    ])
+      hass.states[id] = {
+        entity_id: id,
+        state,
+        attributes: { friendly_name: name, device_class: deviceClass },
+        last_changed: "2026-10-21T15:00:00Z",
+        last_updated: "2026-10-21T15:00:00Z",
+        context: { id: "test", parent_id: null, user_id: null },
+      };
+    await mount(hass);
+    const fold = container.querySelector("[data-attention] details")!;
+    const summary = fold.querySelector("summary")!;
+    expect(summary.textContent).toBe("3 unavailable");
+    // The browser's triangle gives way to the chevrons of the room page.
+    expect(summary.className).toContain("list-none");
+    expect(summary.querySelectorAll("svg")).toHaveLength(2);
+    expect(fold.parentElement!.className).toContain("tray");
+    expect(fold.closest(".tray-card")).toBeNull();
+    // One card of rows inside the tray, never a card inside a card.
+    expect(fold.querySelectorAll(".tray-card")).toHaveLength(1);
+    expect(fold.querySelector(".tray-card .tray-card")).toBeNull();
+    for (const name of ["Garage door", "Sink leak", "Hall smoke"]) {
+      expect(fold.textContent).toContain(name);
+      expect(container.textContent!.split(name)).toHaveLength(2);
+    }
+    const leaks = [...container.querySelectorAll("section")].find(
+      (section) => section.querySelector("h2")?.textContent === "Water leaks",
+    )!;
+    expect(leaks.textContent).toContain("Bath leak");
+    expect(leaks.textContent).not.toContain("Sink leak");
+  });
+  it("shows no attention section while everything is closed", async () => {
+    await mount(fixture());
+    expect(container.querySelector("[data-attention]")).toBeNull();
+  });
+  it("coalesces hidden activity changes into one read on return", async () => {
+    vi.useFakeTimers();
+    const hass = fixture();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    function Activity({ hass }: { hass: HassLike }) {
+      useActivity(hass);
+      return null;
+    }
+    container = document.createElement("div");
+    root = createRoot(container);
+    const render = (changed: string) => {
+      const door = {
+        ...hass.states["alarm_control_panel.example"],
+        entity_id: "binary_sensor.door",
+        attributes: { device_class: "door" },
+        last_changed: changed,
+      };
+      return act(async () => root.render(
+        <Activity hass={{ ...hass, states: { [door.entity_id]: door } }} />,
+      ));
+    };
+    await render("first");
+    expect(hass.callWS).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("hidden");
+    await render("second");
+    await act(async () => vi.advanceTimersByTime(1500));
+    await render("third");
+    await act(async () => vi.advanceTimersByTime(1500));
+    expect(hass.callWS).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(hass.callWS).toHaveBeenCalledTimes(2);
+  });
+  it("retries an initial activity read from the Security screen", async () => {
+    const hass = fixture();
+    vi.mocked(hass.callWS).mockRejectedValueOnce(new Error("Disconnected"));
+    await mount(hass);
+    expect(container.textContent).toContain("Unable to load activity.");
+    await act(async () => button(container, "Try again").click());
+    expect(container.textContent).not.toContain("Unable to load activity.");
+    expect(container.textContent).toContain("Activity");
+  });
+
   it("lists recent activity, shows more on demand and opens more-info", async () => {
     const hass = fixture();
     hass.states["binary_sensor.door"] = {
@@ -260,13 +395,38 @@ describe("security controls", () => {
       document.dispatchEvent(new Event("visibilitychange")),
     );
     expect(image.src).not.toBe(refreshed);
+    // A missed refresh keeps the picture that loaded, and waits longer.
     await act(async () => image.dispatchEvent(new Event("error")));
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.textContent).toContain("Unavailable");
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Entry camera"]')!.click());
+    image = container.querySelector("img")!;
+    expect(image.src).toBe(initial);
+    expect(container.textContent).not.toContain("Unavailable");
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Entry camera"]')!
+        .click(),
+    );
     expect(onMoreInfo).toHaveBeenCalledOnce();
     await act(async () => vi.advanceTimersByTime(10_000));
-    image = container.querySelector("img")!;
-    expect(image).not.toBeNull();
+    expect(image.src).toBe(initial);
+    await act(async () => vi.advanceTimersByTime(20_000));
+    expect(image.src).not.toBe(initial);
+  });
+  it("shows a camera as unavailable when its first picture fails, then tries again", async () => {
+    vi.useFakeTimers();
+    const probe = document.createElement("img");
+    vi.spyOn(window, "Image").mockImplementation(function () { return probe; });
+    await mount(fixture());
+    await act(async () =>
+      container.querySelector("img")!.dispatchEvent(new Event("error")),
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("Unavailable");
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(container.querySelector("img")).toBeNull();
+    await act(async () => vi.advanceTimersByTime(20_000));
+    expect(container.querySelector("img")).toBeNull();
+    expect(probe.src).toContain("_clacamieu=");
+    await act(async () => probe.dispatchEvent(new Event("load")));
+    expect(container.querySelector("img")).not.toBeNull();
   });
 });

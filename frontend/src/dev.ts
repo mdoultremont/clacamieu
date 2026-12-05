@@ -1,5 +1,5 @@
 import { createDevHass } from "./dev-hass";
-import { messages } from "./i18n";
+import { loadLocale } from "./i18n";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import { installThemeLab } from "./theme-lab";
@@ -46,6 +46,6 @@ try {
 } catch {
   const error = document.createElement("p");
   error.setAttribute("role", "alert");
-  error.textContent = messages(navigator.language).connectionError;
+  error.textContent = (await loadLocale(navigator.language)).connectionError;
   element.shadowRoot?.querySelector("#root")?.replaceChildren(error);
 }

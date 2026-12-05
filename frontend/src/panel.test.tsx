@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { HassLike } from "./types";
@@ -63,6 +63,37 @@ async function mount(hass: HassLike) {
 }
 
 describe("panel lifecycle and screens", () => {
+  it("publishes the first hass snapshot immediately and only the latest in a frame", () => {
+    const panel = document.createElement("clacamieu-panel") as ClacamieuPanel;
+    const frame = vi.fn<Window["requestAnimationFrame"]>().mockReturnValue(7);
+    vi.stubGlobal("requestAnimationFrame", frame);
+    const first = fixture();
+    const latest = { ...first, language: "fr" };
+    panel.hass = first;
+    expect(panel.store.get().hass).toBe(first);
+    panel.hass = { ...first };
+    panel.hass = latest;
+    expect(frame).toHaveBeenCalledTimes(1);
+    expect(panel.store.get().hass).toBe(first);
+    frame.mock.calls[0][0](0);
+    expect(panel.store.get().hass).toBe(latest);
+  });
+  it("cancels a pending frame when it leaves the page, keeping the latest hass", async () => {
+    const panel = await mount(fixture());
+    const frame = vi.fn<Window["requestAnimationFrame"]>().mockReturnValue(7);
+    const cancel = vi.fn<Window["cancelAnimationFrame"]>();
+    vi.stubGlobal("requestAnimationFrame", frame);
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    const latest = { ...fixture(), language: "fr" };
+    panel.hass = latest;
+    expect(frame).toHaveBeenCalledTimes(1);
+    await act(async () => panel.remove());
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(7);
+    expect(panel.store.get().hass).toBe(latest);
+    // The next tick asks for a frame of its own.
+    panel.hass = { ...latest };
+    expect(frame).toHaveBeenCalledTimes(2);
+  });
   it("accepts properties before connection and falls back to all rooms when config fails", async () => {
     const panel = await mount(fixture());
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toContain(
@@ -97,6 +128,9 @@ describe("panel lifecycle and screens", () => {
     });
     const panel = await mount(hass);
     const content = panel.shadowRoot!.querySelector(".page-content")!;
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     expect(content.querySelector("section h2")?.textContent).toBe("Devices");
     expect(content.textContent).toContain("sensor.missing");
     expect(content.textContent).toContain("Unavailable");
@@ -124,6 +158,7 @@ describe("panel lifecycle and screens", () => {
     const root = panel.shadowRoot?.querySelector("#root");
     await act(async () => {
       panel.hass = { ...hass, language: "fr" };
+      await new Promise(requestAnimationFrame);
     });
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toContain(
       "Home",
@@ -269,7 +304,7 @@ describe("panel lifecycle and screens", () => {
     expect(back().textContent).toBe("Rooms");
     expect(back().getAttribute("href")).toBe("/clacamieu/pieces");
   });
-  it("reads HA routes, falls back from deleted areas, and prevents non-admin configuration", async () => {
+  it("reads HA routes, says when a room is gone, and prevents non-admin configuration", async () => {
     const hass = fixture();
     const panel = await mount(hass);
     await act(async () => {
@@ -280,9 +315,21 @@ describe("panel lifecycle and screens", () => {
     await act(async () => {
       panel.route = { prefix: "/clacamieu", path: "/pieces/deleted" };
     });
-    expect(panel.shadowRoot?.querySelector("h1")?.textContent).toBe("Rooms");
+    expect(panel.shadowRoot?.querySelector("h1")?.textContent).toBe(
+      "Room not found",
+    );
+    const rooms = panel.shadowRoot!.querySelector<HTMLAnchorElement>(
+      ".page-content a",
+    )!;
+    expect(rooms.textContent).toBe("See all rooms");
+    expect(rooms.getAttribute("href")).toBe("/clacamieu/pieces");
+    expect(
+      panel.shadowRoot?.querySelector('.bottom-nav [aria-current="page"]')
+        ?.textContent,
+    ).toBe("Rooms");
     await act(async () => {
       panel.hass = { ...hass, user: { ...hass.user, is_admin: false } };
+      await new Promise(requestAnimationFrame);
       panel.route = { prefix: "/clacamieu", path: "/configuration" };
     });
     expect(panel.shadowRoot?.querySelector("h1")?.textContent).toBe("Home");
@@ -463,18 +510,21 @@ describe("panel lifecycle and screens", () => {
     ).toBe(true);
     await act(async () => {
       panel.hass = { ...hass, themes: { darkMode: false } };
+      await new Promise(requestAnimationFrame);
     });
     expect(panel.dataset.theme).toBe("light");
     listeners.forEach((listener) => listener());
     expect(panel.dataset.theme).toBe("light");
     await act(async () => {
       panel.hass = { ...hass, themes: { darkMode: true } };
+      await new Promise(requestAnimationFrame);
     });
     matches = false;
     listeners.forEach((listener) => listener());
     expect(panel.dataset.theme).toBe("dark");
     await act(async () => {
       panel.hass = hass;
+      await new Promise(requestAnimationFrame);
       const updateRoute = () => {
         panel.route = {
           prefix: "/clacamieu",
@@ -506,7 +556,7 @@ describe("panel lifecycle and screens", () => {
     const hass = fixture();
     for (const [id, state, attributes] of [
       ["alarm_control_panel.example", "disarmed", { supported_features: 2 }],
-      ["binary_sensor.door", "on", { device_class: "door" }],
+      ["binary_sensor.door", "on", { device_class: "door", friendly_name: "Patio door" }],
       ["binary_sensor.leak", "on", { device_class: "moisture" }],
     ] as const)
       hass.states[id] = {
@@ -524,7 +574,7 @@ describe("panel lifecycle and screens", () => {
     const card = tray.querySelector("a")!;
     expect(card.getAttribute("href")).toBe("/clacamieu/securite");
     expect(tray.firstElementChild?.textContent).toBe(
-      "1 open · 1 leak detected",
+      "Patio door open · 1 leak detected",
     );
     expect(tray.firstElementChild?.className).toContain("text-destructive");
     expect(tray.lastElementChild).toBe(card);
@@ -572,4 +622,145 @@ it("navigates to Security and emits a composed camera event from the panel", asy
   } finally {
     document.body.removeEventListener("hass-more-info", listener);
   }
+});
+
+describe("app shell resilience", () => {
+  const roomHass = () => {
+    const hass = fixture();
+    hass.states["sensor.room_a_temperature"] = {
+      entity_id: "sensor.room_a_temperature",
+      state: "20",
+      attributes: { device_class: "temperature" },
+      last_changed: "",
+      last_updated: "",
+      context: { id: "test", parent_id: null, user_id: null },
+    };
+    hass.entities["sensor.room_a_temperature"] = {
+      entity_id: "sensor.room_a_temperature",
+      area_id: "room_a",
+    };
+    return hass;
+  };
+  it("opens a new screen at the top and returns to the scroll position on Back", async () => {
+    const panel = await mount(roomHass());
+    const shadow = panel.shadowRoot!;
+    const scroller = shadow.querySelector<HTMLElement>(".page-scroll")!;
+    await act(async () => {
+      scroller.scrollTop = 240;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => {
+      (shadow.querySelector('[aria-label="Open Room A"]') as HTMLElement).click();
+    });
+    expect(shadow.querySelector("h1")?.textContent).toBe("Room A");
+    expect(scroller.scrollTop).toBe(0);
+    const popped = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    await act(async () => {
+      history.back();
+      await popped;
+      panel.route = { prefix: "/clacamieu", path: "" };
+    });
+    expect(shadow.querySelector("h1")?.textContent).toBe("Home");
+    expect(scroller.scrollTop).toBe(240);
+    // Tapping through to the room again is a new visit, from the top.
+    await act(async () => {
+      (shadow.querySelector('[aria-label="Open Room A"]') as HTMLElement).click();
+    });
+    expect(scroller.scrollTop).toBe(0);
+  });
+  it("closes an action error by itself after six seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const hass = fixture();
+      hass.states["switch.example"] = {
+        entity_id: "switch.example",
+        state: "off",
+        attributes: { friendly_name: "Example switch" },
+        last_changed: "",
+        last_updated: "",
+        context: { id: "test", parent_id: null, user_id: null },
+      };
+      hass.callWS = vi.fn().mockResolvedValue({
+        home_cards: [
+          {
+            id: "e",
+            type: "entities",
+            title: "Devices",
+            entity_ids: ["switch.example"],
+          },
+        ],
+        rooms: [],
+      });
+      hass.callService = vi.fn().mockRejectedValue(new Error("offline"));
+      const panel = await mount(hass);
+      const shadow = panel.shadowRoot!;
+      await act(async () => {
+        (shadow.querySelector("label[for]") as HTMLLabelElement).click();
+      });
+      const toast = () => shadow.querySelector(".action-toast");
+      expect(toast()?.textContent).toContain("The action failed");
+      expect(toast()?.querySelector('[aria-label="Close"]')).not.toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(5900));
+      expect(toast()).not.toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(toast()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps the tab bar when a screen crashes, and recovers on retry", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const hass = fixture();
+    hass.states["camera.example"] = {
+      entity_id: "camera.example",
+      state: "idle",
+      attributes: {
+        friendly_name: "Example camera",
+        entity_picture: "/api/camera_proxy/camera.example",
+      },
+      last_changed: "",
+      last_updated: "",
+      context: { id: "test", parent_id: null, user_id: null },
+    };
+    hass.hassUrl = () => {
+      throw new Error("boom");
+    };
+    const panel = await mount(hass);
+    const shadow = panel.shadowRoot!;
+    const tab = (name: string) =>
+      Array.from(shadow.querySelectorAll<HTMLButtonElement>("nav button")).find(
+        (button) => button.textContent?.includes(name),
+      )!;
+    await act(async () => tab("Security").click());
+    const alert = shadow.querySelector('.page-content [role="alert"]')!;
+    expect(alert.textContent).toContain("Maison ran into a problem");
+    expect(shadow.querySelectorAll("nav button")).toHaveLength(5);
+    expect(log).toHaveBeenCalled();
+    // Leaving the broken screen clears the failure.
+    await act(async () => tab("Home").click());
+    expect(shadow.querySelector('[role="alert"]')).toBeNull();
+    expect(shadow.querySelector("h1")?.textContent).toBe("Home");
+    await act(async () => tab("Security").click());
+    await act(async () => {
+      panel.hass = { ...hass, hassUrl: (path: string) => path };
+      await new Promise(requestAnimationFrame);
+    });
+    await act(async () =>
+      Array.from(shadow.querySelectorAll('[role="alert"] button'))
+        .find((button) => button.textContent === "Try again")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true })),
+    );
+    expect(shadow.querySelector('[role="alert"]')).toBeNull();
+    expect(shadow.querySelector("h1")?.textContent).toBe("Security");
+    log.mockRestore();
+  });
+});
+
+// The app loads these screens on demand; a loaded module renders at once.
+beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
 });

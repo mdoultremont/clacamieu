@@ -1,7 +1,8 @@
+import { hassIndex } from "./hass-index";
 import { cycleAppliances } from "./cycle-view";
 import { resolveRoomSensors } from "./room-sensors";
 import { buildRoomCards } from "./room-card";
-import { locale, messages, translatedState } from "./i18n";
+import { locale, messages, translatedState, numberFormat } from "./i18n";
 import type {
   DashboardConfig,
   HassEntity,
@@ -34,30 +35,18 @@ export function buildHomeView(
   const t = messages(hass.language);
   const language = locale(hass.language);
   const number = (value: number, digits = 0) =>
-    new Intl.NumberFormat(language, {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(value);
-  const states = Object.values(hass.states);
+    numberFormat(language, digits).format(value);
+  const index = hassIndex(hass);
   const visible = (entity: HassEntity) =>
     !hass.entities[entity.entity_id]?.hidden &&
     !hass.entities[entity.entity_id]?.entity_category;
-  const areaOf = (entity: HassEntity) => {
-    const entry = hass.entities[entity.entity_id];
-    return (
-      entry?.area_id ??
-      (entry?.device_id ? hass.devices[entry.device_id]?.area_id : null)
-    );
-  };
   const sensorValue = (entity: HassEntity | undefined) =>
     entity ? numeric(entity.state) : null;
   const resolved = resolveDashboardConfig(hass, config);
   const rawRooms = resolved.rooms.flatMap((room) => {
     const area = hass.areas[room.area_id];
     if (!area) return [];
-    const entities = states.filter(
-      (entity) => visible(entity) && areaOf(entity) === area.area_id,
-    );
+    const entities = (index.area.get(area.area_id) ?? []).filter(visible);
     const [temperature, humidity, co2] = resolveRoomSensors(hass, room).map(
       ({ entity }) => sensorValue(entity),
     );
@@ -74,15 +63,10 @@ export function buildHomeView(
       },
     ];
   });
-  const weather = states.find((entity) =>
-    entity.entity_id.startsWith("weather."),
-  );
+  const weather = index.domain.get("weather")?.[0];
   const outdoor = numeric(weather?.attributes.temperature);
-  const binarySensors = states.filter(
-    (entity) =>
-      entity.entity_id.startsWith("binary_sensor.") &&
-      visible(entity) &&
-      ["on", "off"].includes(entity.state),
+  const binarySensors = (index.domain.get("binary_sensor") ?? []).filter(
+    (entity) => visible(entity) && ["on", "off"].includes(entity.state),
   );
   const openings = binarySensors.filter((entity) =>
     ["door", "window", "garage_door"].includes(
@@ -174,12 +158,14 @@ export function buildHomeView(
   ): NonNullable<HomeData["vacuum"]> => {
     const vacuumDevice = vacuum && hass.entities[vacuum.entity_id]?.device_id;
     const batterySensor = vacuumDevice
-      ? states.find(
-          (entity) =>
-            entity.entity_id.startsWith("sensor.") &&
-            hass.entities[entity.entity_id]?.device_id === vacuumDevice &&
-            entity.attributes.device_class === "battery",
-        )
+      ? index.device
+          .get(vacuumDevice)
+          ?.find(
+            (entity) =>
+              entity.entity_id.startsWith("sensor.") &&
+              hass.entities[entity.entity_id]?.device_id === vacuumDevice &&
+              entity.attributes.device_class === "battery",
+          )
       : undefined;
     const battery =
       numeric(vacuum?.attributes.battery_level) ?? sensorValue(batterySensor);
@@ -364,16 +350,14 @@ function plugElements(hass: HassLike, config: DashboardConfig) {
 }
 
 export function plugPowerEntities(hass: HassLike): HassEntity[] {
-  const states = Object.values(hass.states);
+  const index = hassIndex(hass);
   const plugDevices = new Set(
-    states
-      .filter((entity) => entity.entity_id.startsWith("switch."))
-      .flatMap((entity) => {
-        const deviceId = hass.entities[entity.entity_id]?.device_id;
-        return deviceId ? [deviceId] : [];
-      }),
+    (index.domain.get("switch") ?? []).flatMap((entity) => {
+      const deviceId = hass.entities[entity.entity_id]?.device_id;
+      return deviceId ? [deviceId] : [];
+    }),
   );
-  return states.filter((entity) => {
+  return (index.domain.get("sensor") ?? []).filter((entity) => {
     const entry = hass.entities[entity.entity_id];
     return (
       entity.entity_id.startsWith("sensor.") &&
@@ -389,19 +373,21 @@ export function plugPowerEntities(hass: HassLike): HassEntity[] {
 /** The energy sensor whose statistics give a plug's consumption. */
 function plugEnergyId(hass: HassLike, deviceId: string): string | null {
   return (
-    Object.values(hass.states).find((entity) => {
-      const entry = hass.entities[entity.entity_id];
-      return (
-        entity.entity_id.startsWith("sensor.") &&
-        entry?.device_id === deviceId &&
-        !entry.hidden &&
-        !entry.entity_category &&
-        entity.attributes.device_class === "energy" &&
-        ["total", "total_increasing"].includes(
-          String(entity.attributes.state_class),
-        )
-      );
-    })?.entity_id ?? null
+    hassIndex(hass)
+      .device.get(deviceId)
+      ?.find((entity) => {
+        const entry = hass.entities[entity.entity_id];
+        return (
+          entity.entity_id.startsWith("sensor.") &&
+          entry?.device_id === deviceId &&
+          !entry.hidden &&
+          !entry.entity_category &&
+          entity.attributes.device_class === "energy" &&
+          ["total", "total_increasing"].includes(
+            String(entity.attributes.state_class),
+          )
+        );
+      })?.entity_id ?? null
   );
 }
 
@@ -410,19 +396,15 @@ export function resolveDashboardConfig(
   config: DashboardConfig,
 ): { home_cards: HomeCard[]; rooms: RoomConfig[] } {
   const automatic: HomeCard[] = [];
-  const states = Object.values(hass.states);
-  const alarm = states.find((entity) =>
-    entity.entity_id.startsWith("alarm_control_panel."),
-  );
+  const index = hassIndex(hass);
+  const alarm = index.domain.get("alarm_control_panel")?.[0];
   if (alarm)
     automatic.push({
       id: "auto-alarm",
       type: "alarm",
       entity_id: alarm.entity_id,
     });
-  const vacuum = states.find((entity) =>
-    entity.entity_id.startsWith("vacuum."),
-  );
+  const vacuum = index.domain.get("vacuum")?.[0];
   if (vacuum)
     automatic.push({
       id: "auto-vacuum",

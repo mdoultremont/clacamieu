@@ -15,9 +15,10 @@ import type { Route } from "../navigation";
 import type { SecurityView } from "../security-view";
 import { buildPlugPowerView } from "../plug-power-view";
 import type { HassLike, HomeData, Tone } from "../types";
-import { useEnergyToday } from "../use-energy";
-import type { VacuumView } from "../vacuum-view";
+import { useEnergyToday } from "../use-energy-today";
+import type { homeVacuumSummary } from "../home-vacuum-summary";
 import { RouteLink } from "./route-link";
+import { PartsLine } from "./parts-line";
 import { Tray } from "./tray";
 
 export const toneClass: Record<Tone, string> = {
@@ -39,7 +40,8 @@ function StatusCard({
   icon: LucideIcon;
   tone: Tone;
   title: string;
-  description?: string | null;
+  /** Several parts wrap between parts, never inside one. */
+  description?: string | readonly string[] | null;
   route: Route;
   alert?: ReactNode;
   info?: ReactNode;
@@ -62,10 +64,15 @@ function StatusCard({
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{title}</p>
-            {description && (
+            {typeof description === "string" && description ? (
               <p className="truncate text-sm text-muted-foreground">
                 {description}
               </p>
+            ) : (
+              Array.isArray(description) &&
+              description.length > 0 && (
+                <PartsLine parts={description} />
+              )
             )}
           </div>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
@@ -96,9 +103,9 @@ export function AlarmCard({
 }) {
   const t = messages(language);
   const alerts = [security.openings, security.leaks, security.detectors]
-    .filter((group) => group.alert)
-    .map((group) => group.summary);
+    .filter((group) => group.alert);
   const { openings } = security;
+  const open = openings.sensors.filter((sensor) => sensor.active);
   return (
     <StatusCard
       icon={summary.tone === "idle" ? Shield : ShieldCheck}
@@ -108,7 +115,12 @@ export function AlarmCard({
       route={{ screen: "security" }}
       alert={
         alerts.length > 0 && (
-          <span className="truncate">{alerts.join(" · ")}</span>
+          <span className="truncate">{alerts.map((group, index) => (
+            <Fragment key={index}>
+              {index > 0 && " · "}{group === openings && open.length === 1 ? t.namedOpening(open[0].name) : group.stateSummary}
+              {group.unavailableSummary && <span className="text-muted-foreground"> · {group.unavailableSummary}</span>}
+            </Fragment>
+          ))}</span>
         )
       }
       info={
@@ -127,7 +139,7 @@ export function VacuumCard({
   language,
 }: {
   summary: NonNullable<HomeData["vacuum"]>;
-  vacuum: VacuumView | null;
+  vacuum: ReturnType<typeof homeVacuumSummary>;
   language: string;
 }) {
   const t = messages(language);
@@ -137,9 +149,7 @@ export function VacuumCard({
     summary.tone !== "active" && vacuum?.lastCleaned
       ? t.lastCleaned(vacuum.lastCleaned)
       : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter((part): part is string => !!part);
   const low = vacuum?.maintenance.items.filter((item) => item.flagged) ?? [];
   const alert = [
     summary.tone === "alert" ? summary.state : null,

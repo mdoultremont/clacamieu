@@ -56,3 +56,20 @@ it("keeps the robot's own error next to a station problem", async () => {
     }),
   ).toContain("Brosse coincée · Eau propre insuffisante");
 });
+
+it("wraps the vacuum status between its parts instead of cutting one", async () => {
+  const text = await render({
+    ...vacuum(null),
+    lastCleaned: "mardi",
+  } as VacuumView);
+  expect(text).toContain("Batterie 100 % · Dernier passage mardi");
+  const parts = [...container.querySelectorAll("p.flex-wrap > span")];
+  expect(parts.map((part) => part.textContent?.trim())).toEqual([
+    "Batterie 100 %",
+    "· Dernier passage mardi",
+  ]);
+  // The line may break, so nothing forces the status onto one row.
+  expect(container.querySelector("p.flex-wrap")!.className).not.toContain(
+    "truncate",
+  );
+});

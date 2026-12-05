@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import math
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from custom_components.clacamieu.const import DOMAIN
 
@@ -19,7 +24,6 @@ from .models import (
     CONF_ROOMS,
     CONF_SECURITY,
     CONF_VACUUM,
-    DashboardConfig,
 )
 from .runtime import DashboardRuntime
 
@@ -34,6 +38,8 @@ COMMAND_GET_CYCLES = f"{DOMAIN}/dashboard/cycles"
 COMMAND_DISMISS_CYCLE = f"{DOMAIN}/dashboard/cycle/dismiss"
 
 
+# How far ahead of this server a phone's clock may run when it ends a cycle.
+CYCLE_CLOCK_SKEW = timedelta(minutes=5)
 MAX_CARDS = 100
 MAX_ROOMS = 500
 MAX_ENTITIES = 500
@@ -90,6 +96,12 @@ def _metres(minimum: float, maximum: float) -> vol.All:
     return vol.All(_real, vol.Range(min=minimum, max=maximum), vol.Coerce(float))
 
 
+def _integer(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise vol.Invalid("Expected an integer")
+    return value
+
+
 def _rotation(value: object) -> int:
     # 90.0 and True equal 90 and 1, so membership alone would let them through.
     if isinstance(value, bool) or not isinstance(value, int):
@@ -109,7 +121,7 @@ CARD_SCHEMA = vol.Any(
     *[
         vol.Schema(
             {
-                vol.Required("id"): vol.All(str, vol.Length(min=1)),
+                vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
                 vol.Required("type"): card_type,
                 vol.Optional("hidden"): bool,
             }
@@ -118,7 +130,7 @@ CARD_SCHEMA = vol.Any(
     ],
     vol.Schema(
         {
-            vol.Required("id"): vol.All(str, vol.Length(min=1)),
+            vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
             vol.Required("type"): "rooms",
             vol.Optional("hidden"): bool,
             vol.Optional("area_ids"): vol.All(
@@ -131,7 +143,7 @@ CARD_SCHEMA = vol.Any(
     *[
         vol.Schema(
             {
-                vol.Required("id"): vol.All(str, vol.Length(min=1)),
+                vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
                 vol.Required("type"): card_type,
                 vol.Optional("hidden"): bool,
                 vol.Required("entity_id"): _domain_entity(domain),
@@ -144,10 +156,10 @@ CARD_SCHEMA = vol.Any(
     ],
     vol.Schema(
         {
-            vol.Required("id"): vol.All(str, vol.Length(min=1)),
+            vol.Required("id"): vol.All(str, vol.Length(min=1, max=100)),
             vol.Required("type"): "entities",
             vol.Optional("hidden"): bool,
-            vol.Required("title"): str,
+            vol.Required("title"): vol.All(str, vol.Length(max=200)),
             vol.Required("entity_ids"): vol.All(
                 [cv.entity_id], vol.Length(max=MAX_ENTITIES)
             ),
@@ -308,21 +320,107 @@ def ws_get_config(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Dashboard not set up"
         )
         return
-    connection.send_result(msg["id"], runtime.config.as_dict())
+    config = runtime.config.as_dict()
+    if not connection.user.is_admin:
+        permissions = connection.user.permissions
+        config = _readable_config(
+            hass,
+            config,
+            lambda entity_id: permissions.check_entity(entity_id, POLICY_READ),
+        )
+    connection.send_result(msg["id"], config)
+
+
+ROOM_SENSOR_KEYS = ("temperature_entity_id", "humidity_entity_id", "co2_entity_id")
+
+
+def _filter_room_areas(
+    hass: HomeAssistant, config: dict[str, Any], can_read: Callable[[str], bool]
+) -> None:
+    """Hide assigned areas with no readable entity, including device assignments."""
+    devices = dr.async_get(hass)
+    assigned: set[str] = set()
+    readable: set[str] = set()
+    for entry in er.async_get(hass).entities.values():
+        area = entry.area_id
+        if (
+            not area
+            and entry.device_id
+            and (device := devices.async_get(entry.device_id))
+        ):
+            area = device.area_id
+        if area and area not in readable:
+            assigned.add(area)
+            if can_read(entry.entity_id):
+                readable.add(area)
+    blocked = assigned - readable
+    if config.get(CONF_ROOMS) is not None:
+        config[CONF_ROOMS] = [
+            room for room in config[CONF_ROOMS] if room["area_id"] not in blocked
+        ]
+    for card in config.get(CONF_HOME_CARDS) or []:
+        if "area_ids" in card:
+            card["area_ids"] = [
+                area for area in card["area_ids"] if area not in blocked
+            ]
+    for floor in (config.get(CONF_FLOORPLAN) or {}).get("floors", []):
+        floor["rooms"] = [
+            room for room in floor["rooms"] if room.get("area_id") not in blocked
+        ]
+
+
+def _readable_config(
+    hass: HomeAssistant, config: dict[str, Any], can_read: Callable[[str], bool]
+) -> dict[str, Any]:
+    """Drop every entity a restricted user cannot read from a settings copy.
+
+    The settings name entities Home Assistant otherwise hides from that user.
+    A card of one hidden entity goes with it, and a hidden sensor override
+    leaves its room on automatic detection.
+    """
+    _filter_room_areas(hass, config, can_read)
+    if (cards := config.get(CONF_HOME_CARDS)) is not None:
+        config[CONF_HOME_CARDS] = [
+            (
+                {**card, "entity_ids": list(filter(can_read, card["entity_ids"]))}
+                if "entity_ids" in card
+                else card
+            )
+            for card in cards
+            if "entity_id" not in card or can_read(card["entity_id"])
+        ]
+    for room in config.get(CONF_ROOMS) or []:
+        if "entities" in room:
+            room["entities"] = [
+                entity for entity in room["entities"] if can_read(entity["entity_id"])
+            ]
+        for key in ROOM_SENSOR_KEYS:
+            if room.get(key) is not None and not can_read(room[key]):
+                del room[key]
+    if (security := config.get(CONF_SECURITY)) is not None:
+        security["hidden_entity_ids"] = list(
+            filter(can_read, security["hidden_entity_ids"])
+        )
+    for floor in (config.get(CONF_FLOORPLAN) or {}).get("floors", []):
+        floor["markers"] = [
+            marker for marker in floor["markers"] if can_read(marker["entity_id"])
+        ]
+    return config
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): COMMAND_UPDATE_CONFIG,
+        vol.Optional("expected_revision"): vol.All(_integer, vol.Range(min=0)),
         vol.Required(CONF_HOME_CARDS): vol.Any(
             None, vol.All([CARD_SCHEMA], vol.Length(max=MAX_CARDS), _unique("id"))
         ),
         vol.Required(CONF_ROOMS): vol.Any(
             None, vol.All([ROOM_SCHEMA], vol.Length(max=MAX_ROOMS), _unique("area_id"))
         ),
-        vol.Optional(CONF_SECURITY, default=None): vol.Any(None, SECURITY_SCHEMA),
-        vol.Optional(CONF_VACUUM, default=None): vol.Any(None, VACUUM_SCHEMA),
-        vol.Optional(CONF_FLOORPLAN, default=None): vol.Any(None, FLOORPLAN_SCHEMA),
+        vol.Optional(CONF_SECURITY): vol.Any(None, SECURITY_SCHEMA),
+        vol.Optional(CONF_VACUUM): vol.Any(None, VACUUM_SCHEMA),
+        vol.Optional(CONF_FLOORPLAN): vol.Any(None, FLOORPLAN_SCHEMA),
     }
 )
 @websocket_api.require_admin
@@ -339,10 +437,16 @@ async def ws_update_config(
     areas = ar.async_get(hass)
     area_ids = [room["area_id"] for room in msg[CONF_ROOMS] or []] + [
         room["area_id"]
-        for floor in (msg[CONF_FLOORPLAN] or {}).get("floors", [])
+        for floor in (msg.get(CONF_FLOORPLAN) or {}).get("floors", [])
         for room in floor["rooms"]
         if "area_id" in room
     ]
+    area_ids.extend(
+        area_id
+        for card in msg[CONF_HOME_CARDS] or []
+        if card["type"] == "rooms"
+        for area_id in card.get("area_ids") or []
+    )
     if unknown := [
         area_id
         for area_id in dict.fromkeys(area_ids)
@@ -354,8 +458,12 @@ async def ws_update_config(
             f"Unknown areas: {', '.join(unknown)}",
         )
         return
-    await runtime.async_update(DashboardConfig.from_dict(msg))
-    connection.send_result(msg["id"], runtime.config.as_dict())
+    if (snapshot := await runtime.async_update(msg)) is None:
+        connection.send_error(
+            msg["id"], "conflict", "Dashboard settings changed. Reload and retry."
+        )
+        return
+    connection.send_result(msg["id"], snapshot)
 
 
 @websocket_api.websocket_command({vol.Required("type"): COMMAND_GET_CYCLES})
@@ -369,7 +477,17 @@ def ws_get_cycles(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Dashboard not set up"
         )
         return
-    connection.send_result(msg["id"], {"dismissed": dict(runtime.cycle_dismissals)})
+    permissions = connection.user.permissions
+    connection.send_result(
+        msg["id"],
+        {
+            "dismissed": {
+                entity_id: ended
+                for entity_id, ended in runtime.cycle_dismissals.items()
+                if permissions.check_entity(entity_id, POLICY_READ)
+            }
+        },
+    )
 
 
 @websocket_api.websocket_command(
@@ -389,6 +507,14 @@ async def ws_dismiss_cycle(
             msg["id"], websocket_api.ERR_NOT_FOUND, "Dashboard not set up"
         )
         return
+    permissions = connection.user.permissions
+    if not permissions.check_entity(msg["entity_id"], POLICY_READ):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            f"No access to {msg['entity_id']}",
+        )
+        return
     if hass.states.get(msg["entity_id"]) is None:
         connection.send_error(
             msg["id"],
@@ -396,8 +522,31 @@ async def ws_dismiss_cycle(
             f"Unknown entity: {msg['entity_id']}",
         )
         return
-    await runtime.async_dismiss_cycle(msg["entity_id"], msg["ended_at"])
-    connection.send_result(msg["id"], {"dismissed": dict(runtime.cycle_dismissals)})
+    if msg["entity_id"] not in runtime.cycle_entity_ids:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            f"Not a cycle appliance: {msg['entity_id']}",
+        )
+        return
+    if dt_util.as_utc(msg["ended_at"]) > dt_util.utcnow() + CYCLE_CLOCK_SKEW:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_INVALID_FORMAT,
+            "A cycle cannot end in the future",
+        )
+        return
+    dismissed = await runtime.async_dismiss_cycle(msg["entity_id"], msg["ended_at"])
+    connection.send_result(
+        msg["id"],
+        {
+            "dismissed": {
+                entity_id: ended
+                for entity_id, ended in dismissed.items()
+                if permissions.check_entity(entity_id, POLICY_READ)
+            }
+        },
+    )
 
 
 def _runtime(hass: HomeAssistant) -> DashboardRuntime | None:

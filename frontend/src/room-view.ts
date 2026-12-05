@@ -1,11 +1,12 @@
 import { formatClimate, roomPerception } from "./comfort-view";
 import { numeric, plugReadings } from "./home-view";
 import { cycleTracker, type CycleTracker } from "./cycle-view";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import { displayOptions, type EntityDisplay } from "./room-display";
 import { buildRoomHeaters, type RoomHeater } from "./room-heating";
 import { airLevel } from "./room-lighting";
-import { areaSensor, entityArea, resolveRoomSensors } from "./room-sensors";
+import { hassIndex } from "./hass-index";
+import { areaSensor, resolveRoomSensors } from "./room-sensors";
 import type {
   DashboardConfig,
   HassEntity,
@@ -84,7 +85,7 @@ export interface RoomView {
   air: "good" | "fair" | "poor" | null;
   /** The room's comfort in words, such as "Comfortable". */
   comfort: string | null;
-  /** The weather entity's temperature, such as "8,2°C". */
+  /** The weather entity's temperature, such as "8,2°". */
   outdoor: string | null;
   /** Lights, devices, and sensors list every element in saved order, hidden ones included. */
   lights: RoomLight[];
@@ -103,13 +104,9 @@ export function buildRoomView(
   if (!area) return null;
   const t = messages(hass.language);
   const language = locale(hass.language);
-  const entities = Object.values(hass.states).filter((entity) => {
+  const entities = (hassIndex(hass).area.get(areaId) ?? []).filter((entity) => {
     const entry = hass.entities[entity.entity_id];
-    return (
-      !entry?.hidden &&
-      !entry?.entity_category &&
-      entityArea(hass, entity.entity_id) === areaId
-    );
+    return !entry?.hidden && !entry?.entity_category;
   });
   const roomConfig = config.rooms?.find((room) => room.area_id === areaId) ?? {
     area_id: areaId,
@@ -190,7 +187,7 @@ export function buildRoomView(
           label,
           entityId: entity.entity_id,
           raw: value,
-          value: new Intl.NumberFormat(language, {
+          value: numberFormatter(language, {
             minimumFractionDigits: label === "temperature" ? 1 : 0,
             maximumFractionDigits: label === "temperature" ? 1 : 0,
           }).format(value),
@@ -207,9 +204,7 @@ export function buildRoomView(
       ];
     },
   );
-  const weather = Object.values(hass.states).find((entity) =>
-    entity.entity_id.startsWith("weather."),
-  );
+  const weather = hassIndex(hass).domain.get("weather")?.[0];
   const lit = lights.filter((entity) => entity.state === "on");
   const litMembers = lit.filter(
     (entity) => !Array.isArray(entity.attributes.entity_id),
@@ -232,6 +227,7 @@ export function buildRoomView(
       numeric(weather?.attributes.temperature),
       hass.language,
       weather?.attributes.temperature_unit ?? "°C",
+      true,
     ),
     lights: inSavedOrder(
       orderedLights.map((entity) => {

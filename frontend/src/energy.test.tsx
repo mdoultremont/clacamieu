@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Energy } from "./components/energy";
+import { ConsumptionChart, Energy } from "./components/energy";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
 
 (
@@ -127,10 +127,27 @@ describe("energy screen and loading", () => {
       ...container.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent === "Month")!;
     await act(async () => month.click());
-    expect(container.textContent).toContain("Loading energy statistics");
-    expect(container.querySelector("svg")).toBeNull();
-    await act(async () => release());
+    // The day's totals and chart stay in place, dimmed, while the month loads.
+    const status = container.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe("Loading energy statistics…");
+    expect(status.classList.contains("sr-only")).toBe(true);
+    const held = [...container.querySelectorAll("[data-energy-period]")];
+    expect(held).toHaveLength(2);
+    for (const block of held) {
+      expect(block.getAttribute("data-energy-period")).toBe("day");
+      expect(block.classList.contains("opacity-60")).toBe(true);
+    }
+    expect(held[1].getAttribute("aria-busy")).toBe("true");
+    expect(container.textContent).toContain("2 kWh");
     expect(container.querySelector("svg")).not.toBeNull();
+    await act(async () => release());
+    const loaded = [...container.querySelectorAll("[data-energy-period]")];
+    expect(loaded).toHaveLength(2);
+    for (const block of loaded) {
+      expect(block.getAttribute("data-energy-period")).toBe("month");
+      expect(block.classList.contains("opacity-60")).toBe(false);
+    }
+    expect(container.querySelector('[role="status"]')).toBeNull();
   });
   it("combines previous complete days with an hourly tail without counting Recorder's rounded extra day", async () => {
     const original = vi.mocked(hass.callWS).getMockImplementation()!;
@@ -189,9 +206,11 @@ describe("energy screen and loading", () => {
     });
     await mount();
     expect(container.textContent).toContain("Included in Parent");
+    expect(container.textContent).toContain("No kWh recorded");
     hass.language = "fr";
     await mount();
     expect(container.textContent).toContain("Inclus dans Parent");
+    expect(container.textContent).toContain("Aucun relevé kWh");
   });
   it("draws an empty current bucket in the foreground", async () => {
     await mount();
@@ -241,11 +260,43 @@ describe("energy screen and loading", () => {
     );
     expect(button.getAttribute("aria-checked")).toBe("true");
   });
+  it("offers a retry when the energy preferences fail to load", async () => {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    let fails = true;
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (fails && message.type === "energy/get_prefs")
+        throw new Error("Connection lost");
+      return original(message);
+    });
+    await mount();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Unable to load energy statistics.",
+    );
+    expect(container.querySelector('a[href="/config/energy"]')).toBeNull();
+    fails = false;
+    const retry = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try again",
+    )!;
+    await act(async () => retry.click());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("2 kWh");
+  });
+  it("names the unit and marks a lower consumption on the totals", async () => {
+    await mount();
+    expect(container.querySelector("[data-chart-unit]")?.textContent).toBe(
+      "kWh",
+    );
+    const change = [...container.querySelectorAll("h2")]
+      .find((heading) => heading.textContent === "Change")!
+      .parentElement!.querySelector("p")!;
+    expect(change.className).not.toContain("text-muted-foreground");
+  });
   it.each(["empty", "failure"])(
     "links to HA Energy settings for %s preferences",
     async (mode) => {
       vi.mocked(hass.callWS).mockImplementation(async () => {
-        if (mode === "failure") throw new Error("No prefs");
+        // Home Assistant answers this until energy is set up.
+        if (mode === "failure") throw { code: "not_found", message: "No prefs" };
         return {} as never;
       });
       await mount();
@@ -255,6 +306,57 @@ describe("energy screen and loading", () => {
       expect(requests()).toHaveLength(0);
     },
   );
+  it("formats costs in the instance currency", async () => {
+    hass.config = { ...hass.config, currency: "CHF" };
+    await mount();
+    expect(container.textContent).toMatch(/CHF\s0\.80/);
+    expect(container.textContent).not.toContain("€");
+  });
+
+  it("keeps the statistics on screen when a refresh fails", async () => {
+    await mount();
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (message.type === "recorder/statistics_during_period")
+        throw new Error("Offline");
+      return original(message);
+    });
+    await act(async () => vi.advanceTimersByTime(300_000));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("2 kWh");
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (message.type === "energy/get_prefs") throw new Error("Offline");
+      return original(message);
+    });
+    await act(async () => vi.advanceTimersByTime(300_000));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("2 kWh");
+  });
+  it("leaves out the devices-only note while the period has nothing recorded", async () => {
+    const note = "No grid meter";
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    const withStatistics = (statistics: (message: Message) => unknown) =>
+      vi.mocked(hass.callWS).mockImplementation(async (message) =>
+        message.type === "energy/get_prefs"
+          ? {
+              energy_sources: [],
+              device_consumption: [{ stat_consumption: "external:grid" }],
+            }
+          : message.type === "recorder/statistics_during_period"
+            ? statistics(message)
+            : original(message),
+      );
+    withStatistics(original);
+    await mount();
+    expect(container.textContent).toContain(note);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    withStatistics(() => ({}));
+    await mount();
+    expect(container.querySelector("[data-energy-nothing]")).not.toBeNull();
+    expect(container.textContent).not.toContain(note);
+    expect(container.textContent).not.toContain("No kWh recorded");
+  });
   it("offers retry after a statistics failure", async () => {
     const original = hass.callWS;
     hass.callWS = vi.fn().mockImplementation(async (message) => {
@@ -294,6 +396,112 @@ describe("energy screen and loading", () => {
     expect(
       container.querySelector('[aria-live="polite"]')?.textContent,
     ).toContain("No data");
+  });
+  it("says once that the period has nothing recorded yet, in place of the totals and the chart", async () => {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    vi.mocked(hass.callWS).mockImplementation(async (message) =>
+      message.type === "recorder/statistics_during_period"
+        ? {}
+        : original(message),
+    );
+    await mount();
+    const card = container.querySelector("[data-energy-nothing]")!;
+    expect(card.querySelector("h2")?.textContent).toBe(
+      "No consumption recorded yet today",
+    );
+    expect(container.querySelector("[data-chart-unit]")).toBeNull();
+    expect(container.textContent).not.toContain("Change");
+    // It sits right under the period selector.
+    expect(
+      container.querySelector('[aria-label="Consumption period"]')!
+        .nextElementSibling!.contains(card),
+    ).toBe(true);
+    hass.language = "fr";
+    await mount();
+    expect(container.querySelector("[data-energy-nothing]")?.textContent).toBe(
+      "Aucune consommation enregistrée aujourd’hui pour l’instant" +
+        "Les totaux et le graphique apparaîtront dès le premier relevé enregistré.",
+    );
+  });
+  it("keeps the comparison card when only the previous period is missing", async () => {
+    const original = vi.mocked(hass.callWS).getMockImplementation()!;
+    // Today starts at 22:00 UTC the day before in Brussels.
+    const today = Date.parse("2026-10-20T22:00:00Z");
+    vi.mocked(hass.callWS).mockImplementation(async (message) =>
+      message.type === "recorder/statistics_during_period" &&
+      Date.parse(String(message.start_time)) < today
+        ? {}
+        : original(message),
+    );
+    await mount();
+    expect(container.querySelector("[data-energy-nothing]")).toBeNull();
+    expect(container.querySelector("[data-chart-unit]")).not.toBeNull();
+    const change = [...container.querySelectorAll("h2")]
+      .find((heading) => heading.textContent === "Change")!
+      .parentElement!.querySelector("p")!;
+    expect(change.getAttribute("aria-label")).toBe("No data");
+  });
+  it("scrubs the bars with a dragged pointer", async () => {
+    await mount();
+    const chart = container
+      .querySelector("[data-chart-unit]")!
+      .closest("section")!
+      .querySelector("svg")!;
+    const bars = chart.querySelectorAll('[role="button"]');
+    // A 360 px chart: the bars start 42 px in and share the next 314 px.
+    chart.getBoundingClientRect = () =>
+      ({ left: 10, width: 360 }) as DOMRect;
+    const step = 314 / bars.length;
+    const pointer = (type: string, bar: number, init: MouseEventInit = {}) =>
+      act(async () =>
+        chart.dispatchEvent(
+          new MouseEvent(type, {
+            bubbles: true,
+            clientX: 10 + 42 + step * (bar + 0.5),
+            ...init,
+          }),
+        ),
+      );
+    const pressed = () =>
+      [...bars].findIndex(
+        (bar) => bar.getAttribute("aria-pressed") === "true",
+      );
+    await pointer("pointerdown", 3);
+    expect(pressed()).toBe(3);
+    await pointer("pointermove", 7);
+    expect(pressed()).toBe(7);
+    // Past either end, the nearest bar stays selected.
+    await pointer("pointermove", bars.length + 4);
+    expect(pressed()).toBe(bars.length - 1);
+    await pointer("pointermove", -9);
+    expect(pressed()).toBe(0);
+  });
+  it("centers the empty label on the measured plot", async () => {
+    const width = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 300 } as DOMRect);
+    await act(async () =>
+      root.render(
+        <ConsumptionChart
+          language="en"
+          summary="Consumption"
+          buckets={[0, 1].map((hour) => ({
+            start: hour,
+            end: hour + 1,
+            label: String(hour),
+            description: `${hour}:00`,
+            kwh: null,
+            current: false,
+          }))}
+        />,
+      ),
+    );
+    width.mockRestore();
+    const label = [...container.querySelectorAll("svg text")].find(
+      (text) => text.textContent === "No data",
+    )!;
+    // The plot runs from 42 px to 4 px short of the 300 px width.
+    expect(label.getAttribute("x")).toBe("169");
   });
   it("ignores a response that arrives after leaving the screen", async () => {
     let resolve!: (value: unknown) => void;
@@ -401,7 +609,7 @@ describe("live energy flow", () => {
       "Running · 1 kWh · €0.40",
       "Office",
       "220 W",
-      "PC 185 W · Screens 35 W",
+      "PC 185 W +1",
       "Living room",
       "92 W",
       "TV 92 W",
@@ -416,6 +624,14 @@ describe("live energy flow", () => {
     expect(widths[0]).toBeGreaterThan(widths[1]);
     expect(widths[1]).toBeGreaterThan(widths[2]);
     expect(svg.querySelector('[role="button"]')).toBeNull();
+  });
+
+  it("prices the live flow in the instance currency", async () => {
+    hass.config = { ...hass.config, currency: "USD" };
+    plug("tv", "Living room", "TV", 92);
+    await mountLive();
+    expect(container.textContent).toContain("Plugs · $0.40/kWh");
+    expect(container.textContent).not.toContain("€");
   });
 
   it("truncates a long room name inside its card", async () => {

@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HistoryPoint } from "./climate-trend";
 import {
@@ -15,6 +16,21 @@ import { numeric } from "./home-view";
 import type { HassLike } from "./types";
 
 const refreshMs = 5 * 60_000;
+
+/**
+ * Live readings with one more, without those too old to belong to a cycle
+ * the history window can still show.
+ */
+export function withLiveSample(
+  samples: PowerSample[],
+  sample: PowerSample,
+  now: number,
+): PowerSample[] {
+  const fresh = samples.filter((item) => item.at >= now - cycleHistoryMs);
+  if (fresh.at(-1)?.at === sample.at)
+    return fresh.length === samples.length ? samples : fresh;
+  return [...fresh, sample];
+}
 
 /**
  * Each appliance's cycle, by entity ID. Reads twelve hours of power history
@@ -82,15 +98,16 @@ export function useCycles(
               ),
             );
           },
-          () => active && setHistory({}),
+          // A failed read keeps the last one: a missed refresh must not turn
+          // a running appliance idle.
+          () => {},
         );
-    load();
-    const timer = setInterval(load, refreshMs);
+    const stop = pollWhileVisible(load, refreshMs);
     return () => {
       active = false;
-      clearInterval(timer);
+      stop();
     };
-  }, [key]);
+  }, [key, hass.callWS]);
   const liveKey = powerIds
     .map((id) => `${id}=${hass.states[id]?.last_changed}`)
     .join();
@@ -110,10 +127,7 @@ export function useCycles(
                 : value *
                   (entity.attributes.unit_of_measurement === "kW" ? 1000 : 1),
           };
-          return [
-            id,
-            samples.at(-1)?.at === sample.at ? samples : [...samples, sample],
-          ];
+          return [id, withLiveSample(samples, sample, Date.now())];
         }),
       ),
     );
@@ -164,11 +178,10 @@ export function useCycleDismissals(hass: HassLike) {
           (result) => active && setDismissed(parseCycleDismissals(result)),
           () => {},
         );
-    load();
-    const timer = setInterval(load, refreshMs);
+    const stop = pollWhileVisible(load, refreshMs);
     return () => {
       active = false;
-      clearInterval(timer);
+      stop();
     };
   }, [hass.callWS]);
   const dismiss = useCallback((entityId: string, endedAt: number) => {

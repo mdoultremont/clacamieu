@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,8 @@ from custom_components.clacamieu.const import DOMAIN
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+_LOGGER = logging.getLogger(__name__)
 
 PANEL_URL_PATH = DOMAIN
 PANEL_TITLE = "Maison"
@@ -25,13 +28,19 @@ _STATIC_PATH_REGISTERED = f"{DOMAIN}_static_path_registered"
 
 async def async_register_panel(hass: HomeAssistant) -> None:
     """Serve the built frontend and add the panel to the sidebar."""
+    version = await hass.async_add_executor_job(_bundle_version)
+    if version is None:
+        _LOGGER.warning(
+            "The Maison panel is not installed: %s is missing. Reinstall Clacamieu",
+            DIST_PATH / "main.js",
+        )
+        return
     # Home Assistant cannot unregister a static path, so a reloaded entry reuses it.
     if not hass.data.get(_STATIC_PATH_REGISTERED):
         await hass.http.async_register_static_paths(
             [StaticPathConfig(STATIC_URL_PATH, str(DIST_PATH))]
         )
         hass.data[_STATIC_PATH_REGISTERED] = True
-    version = await hass.async_add_executor_job(_bundle_version)
     options = {}
     # Home Assistant 2026.9 pads custom panels for the device safe areas unless
     # they opt out. Maison pads its own scroll area and tab bar instead.
@@ -57,6 +66,12 @@ def async_unregister_panel(hass: HomeAssistant) -> None:
     frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
 
 
-def _bundle_version() -> int:
-    """Return a module URL version that changes with every installed bundle."""
-    return int((DIST_PATH / "main.js").stat().st_mtime)
+def _bundle_version() -> int | None:
+    """Return a module URL version that changes with every installed bundle.
+
+    None when a partial install left the bundle out or unreadable.
+    """
+    try:
+        return int((DIST_PATH / "main.js").stat().st_mtime)
+    except OSError:
+        return None

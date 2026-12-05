@@ -1,6 +1,6 @@
+import { hassIndex } from "./hass-index";
 import { numeric } from "./home-view";
-import { locale, messages } from "./i18n";
-import { entityArea } from "./room-sensors";
+import { messages, numberFormatter } from "./i18n";
 import type { HassEntity, HassLike, ServiceAction } from "./types";
 
 export type HeaterModeKey = "normal" | "away" | "off";
@@ -57,7 +57,7 @@ export function formatHeaterTemp(
   language: string,
 ): string | null {
   if (value === null) return null;
-  return new Intl.NumberFormat(locale(language), {
+  return numberFormatter(language, {
     minimumFractionDigits: 0,
     maximumFractionDigits: 1,
   }).format(value);
@@ -179,15 +179,11 @@ export function buildRoomHeaters(
   hass: HassLike,
   areaId: string,
 ): RoomHeater[] {
-  const entities = Object.values(hass.states)
+  const entities = (hassIndex(hass).area.get(areaId) ?? [])
     .filter((entity) => {
       if (!entity.entity_id.startsWith("climate.")) return false;
       const entry = hass.entities[entity.entity_id];
-      return (
-        !entry?.hidden &&
-        !entry?.entity_category &&
-        entityArea(hass, entity.entity_id) === areaId
-      );
+      return !entry?.hidden && !entry?.entity_category;
     })
     .sort((a, b) => a.entity_id.localeCompare(b.entity_id));
 

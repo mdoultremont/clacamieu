@@ -1,5 +1,5 @@
+import { hassIndex } from "./hass-index";
 import { numeric } from "./home-view";
-import { entityArea } from "./room-sensors";
 import type {
   HassEntity,
   HassLike,
@@ -42,11 +42,10 @@ export function buildRoomLighting(
   areaId: string,
   controllers: ReadonlySet<string>,
 ): RoomLighting | null {
-  const inArea = Object.values(hass.states).filter(
+  const inArea = (hassIndex(hass).area.get(areaId) ?? []).filter(
     (entity) =>
       !hass.entities[entity.entity_id]?.hidden &&
-      !hass.entities[entity.entity_id]?.entity_category &&
-      entityArea(hass, entity.entity_id) === areaId,
+      !hass.entities[entity.entity_id]?.entity_category,
   );
   const lights = inArea.filter((entity) =>
     entity.entity_id.startsWith("light."),

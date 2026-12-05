@@ -1,5 +1,6 @@
+import { hassIndex } from "./hass-index";
 import type { SensorRow } from "./components/sensor-rows";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
 
 const alarmModes = [
@@ -22,6 +23,8 @@ export type AlarmMode = (typeof alarmModes)[number] & {
 };
 export interface SecuritySensorGroup {
   summary: string;
+  stateSummary: string;
+  unavailableSummary: string;
   alert: boolean;
   sensors: SensorRow[];
   /** Sensors an admin left out of Security. */
@@ -50,16 +53,16 @@ export function buildSecurityView(
 ): SecurityView {
   const t = messages(hass.language);
   const language = locale(hass.language);
-  const states = Object.values(hass.states);
-  const visible = states.filter((entity) => {
+  const { domain } = hassIndex(hass);
+  const visible = (entity: HassEntity) => {
     const entry = hass.entities[entity.entity_id];
     return !entry?.hidden && !entry?.entity_category;
-  });
+  };
   const configured = config.home_cards?.find((card) => card.type === "alarm");
   const vacuumDevices = new Set(
-    states.flatMap((entity) => {
+    (domain.get("vacuum") ?? []).flatMap((entity) => {
       const device = hass.entities[entity.entity_id]?.device_id;
-      return entity.entity_id.startsWith("vacuum.") && device ? [device] : [];
+      return device ? [device] : [];
     }),
   );
   const cameraDevices = new Set<string>();
@@ -67,12 +70,13 @@ export function buildSecurityView(
     (configured?.type === "alarm"
       ? hass.states[configured.entity_id]
       : undefined) ??
-    states.find((entity) => entity.entity_id.startsWith("alarm_control_panel."));
+    domain.get("alarm_control_panel")?.[0];
   const name = (entity: HassEntity): string =>
     entity.attributes.friendly_name ??
     hass.entities[entity.entity_id]?.name ??
     entity.entity_id;
   const hiddenIds = new Set(config.security?.hidden_entity_ids);
+  const sensors = (domain.get("binary_sensor") ?? []).filter(visible);
   const group = (
     classes: string[],
     activeSummary: (count: number) => string,
@@ -80,10 +84,8 @@ export function buildSecurityView(
     stateLabels: { on: string; off: string },
     alertWhenOn: boolean,
   ): SecuritySensorGroup => {
-    const all = visible.filter(
-      (entity) =>
-        entity.entity_id.startsWith("binary_sensor.") &&
-        classes.includes(entity.attributes.device_class ?? ""),
+    const all = sensors.filter(
+      (entity) => classes.includes(entity.attributes.device_class ?? ""),
     );
     const entities = all.filter((entity) => !hiddenIds.has(entity.entity_id));
     const active = entities.filter((entity) => entity.state === "on").length;
@@ -94,8 +96,11 @@ export function buildSecurityView(
       : active
         ? activeSummary(active)
         : safeSummary(closed, active + closed);
+    const unavailableSummary = unavailable ? t.securityUnavailable(unavailable) : "";
     return {
-      summary: [summary, unavailable ? t.securityUnavailable(unavailable) : ""]
+      stateSummary: summary,
+      unavailableSummary,
+      summary: [summary, unavailableSummary]
         .filter(Boolean)
         .join(" · "),
       alert: active > 0,
@@ -172,8 +177,7 @@ export function buildSecurityView(
         }
       : null,
     hiddenIds: [...hiddenIds],
-    cameras: visible
-      .filter((entity) => entity.entity_id.startsWith("camera."))
+    cameras: (domain.get("camera") ?? []).filter(visible)
       .sort(
         (a, b) =>
           Number(["unavailable", "unknown"].includes(a.state)) -
@@ -231,7 +235,7 @@ export function elapsed(changed: number, now: Date, language: string): string {
         : seconds >= 60
           ? ["minute", 60]
           : ["second", 1];
-  return new Intl.NumberFormat(language, {
+  return numberFormatter(language, {
     style: "unit",
     unit,
     unitDisplay: "short",

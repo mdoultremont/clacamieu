@@ -1,6 +1,7 @@
+import { hassIndex } from "./hass-index";
 import { numeric, resolveDashboardConfig } from "./home-view";
-import { locale, messages } from "./i18n";
-import { entityArea, isOutdoorArea, resolveRoomSensors } from "./room-sensors";
+import { messages, numberFormat } from "./i18n";
+import { isOutdoorArea, resolveRoomSensors } from "./room-sensors";
 import type { DashboardConfig, HassLike } from "./types";
 
 export type ComfortFilter = "all" | "co2" | "humidity" | "dewPoint";
@@ -26,10 +27,11 @@ export function formatClimate(
   value: number | null,
   language: string,
   unit: string,
+  compact = false,
 ): string | null {
   if (value === null) return null;
   const temperature = unit === "°C" || unit === "°F";
-  return `${new Intl.NumberFormat(locale(language), { maximumFractionDigits: temperature ? 1 : 0 }).format(value)}${temperature ? "" : " "}${unit}`;
+  return `${numberFormat(language, temperature ? 1 : 0).format(value)}${temperature ? "" : " "}${temperature && compact ? "°" : unit}`;
 }
 
 export function buildComfortView(
@@ -37,8 +39,8 @@ export function buildComfortView(
   config: DashboardConfig,
 ): ComfortView {
   const t = messages(hass.language);
-  const states = Object.values(hass.states);
-  const rooms = resolveDashboardConfig(hass, config).rooms.flatMap(
+  const index = hassIndex(hass);
+  const measured = resolveDashboardConfig(hass, config).rooms.flatMap(
     (room): ComfortRoom[] => {
       const area = hass.areas[room.area_id];
       if (!area || isOutdoorArea(area, hass.floors)) return [];
@@ -46,17 +48,16 @@ export function buildComfortView(
       const [temperature, humidity, co2] = resolved.map(({ entity }) =>
         numeric(entity?.state),
       );
-      if (resolved.every(({ entity }) => !entity)) return [];
-      const sensors = states.filter(
+      const sensors = (index.area.get(room.area_id) ?? []).filter(
         (entity) =>
           entity.entity_id.startsWith("sensor.") &&
-          entityArea(hass, entity.entity_id) === room.area_id &&
           !hass.entities[entity.entity_id]?.hidden &&
           !hass.entities[entity.entity_id]?.entity_category,
       );
       const dewPoint = sensors.find((entity) =>
         /_dew_?point$/.test(entity.entity_id),
       );
+      if (!dewPoint && resolved.every(({ entity }) => !entity)) return [];
       return [
         {
           id: room.area_id,
@@ -70,13 +71,33 @@ export function buildComfortView(
           dewPointUnit: dewPoint?.attributes.unit_of_measurement ?? "°C",
           perception: roomPerception(hass, room.area_id, humidity),
           problems: [
-            ...(humidity !== null && humidity > 70 ? [t.highHumidity] : []),
-            ...(co2 !== null && co2 > 1200 ? [t.highCo2] : []),
+            ...(humidity !== null && humidity >= 70 ? [t.highHumidity] : []),
+            ...(co2 !== null && co2 >= 1200 ? [t.highCo2] : []),
           ],
         },
       ];
     },
   );
+  // Rooms can report in different units; the page compares them in one.
+  const temperatureUnit =
+    hass.config?.unit_system?.temperature ??
+    measured.find((room) => room.temperature !== null)?.temperatureUnit ??
+    "°C";
+  const rooms = measured.map((room) => ({
+    ...room,
+    temperature: convertTemperature(
+      room.temperature,
+      room.temperatureUnit,
+      temperatureUnit,
+    ),
+    temperatureUnit,
+    dewPoint: convertTemperature(
+      room.dewPoint,
+      room.dewPointUnit,
+      temperatureUnit,
+    ),
+    dewPointUnit: temperatureUnit,
+  }));
   const average = (key: "temperature" | "humidity") => {
     const values = rooms.flatMap((room) =>
       room[key] === null ? [] : [room[key]],
@@ -85,17 +106,28 @@ export function buildComfortView(
       ? values.reduce((sum, value) => sum + value, 0) / values.length
       : null;
   };
-  const temperatureUnit =
-    rooms.find((room) => room.temperature !== null)?.temperatureUnit ?? "°C";
   return {
     temperature: formatClimate(
       average("temperature"),
       hass.language,
       temperatureUnit,
+      true,
     ),
     humidity: formatClimate(average("humidity"), hass.language, "%"),
     rooms,
   };
+}
+
+/** A temperature in another unit; other units pass through unchanged. */
+export function convertTemperature(
+  value: number | null,
+  from: string,
+  to: string,
+): number | null {
+  if (value === null || from === to) return value;
+  if (from === "°F" && to === "°C") return ((value - 32) * 5) / 9;
+  if (from === "°C" && to === "°F") return (value * 9) / 5 + 32;
+  return value;
 }
 
 export function sortComfortRooms(
@@ -117,15 +149,16 @@ export function roomPerception(
   humidity: number | null,
 ): string | null {
   const t = messages(hass.language);
-  const perception = Object.values(hass.states).find(
-    (entity) =>
-      entity.entity_id.startsWith("sensor.") &&
-      /_(?:thermal_|dew_?point_)?perception$/.test(entity.entity_id) &&
-      entityArea(hass, entity.entity_id) === areaId &&
-      !hass.entities[entity.entity_id]?.hidden &&
-      !hass.entities[entity.entity_id]?.entity_category &&
-      !["unknown", "unavailable"].includes(entity.state),
-  );
+  const perception = hassIndex(hass)
+    .area.get(areaId)
+    ?.find(
+      (entity) =>
+        entity.entity_id.startsWith("sensor.") &&
+        /_(?:thermal_|dew_?point_)?perception$/.test(entity.entity_id) &&
+        !hass.entities[entity.entity_id]?.hidden &&
+        !hass.entities[entity.entity_id]?.entity_category &&
+        !["unknown", "unavailable"].includes(entity.state),
+    );
   const humidityLabel =
     humidity === null
       ? null
@@ -133,7 +166,7 @@ export function roomPerception(
         ? t.comfortPerception.dry
         : humidity <= 60
           ? t.comfortPerception.comfortable
-          : humidity <= 70
+          : humidity < 70
             ? t.comfortPerception.humid
             : t.comfortPerception.veryHumid;
   if (!perception) return humidityLabel;

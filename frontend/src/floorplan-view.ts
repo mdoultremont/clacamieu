@@ -1,5 +1,5 @@
 import { numeric } from "./home-view";
-import { locale, messages } from "./i18n";
+import { numberFormatter, locale, messages } from "./i18n";
 import {
   airLevel,
   buildRoomLighting,
@@ -21,36 +21,17 @@ import type {
   ServiceAction,
 } from "./types";
 
-export const minRoomSide = 0.5;
-export const maxRoomSide = 50;
-export const maxCoordinate = 200;
-
-/** Rounds to the editor's 20 cm grid, without the float noise of a plain multiply. */
-export function snapMeters(value: number, step = 0.2): number {
-  return Math.round(Math.round(value / step) * step * 1000) / 1000;
-}
-
-export function clampDimension(value: number): number {
-  return Math.min(maxRoomSide, Math.max(minRoomSide, value));
-}
-
-export function clampCoordinate(value: number): number {
-  return Math.min(maxCoordinate, Math.max(-maxCoordinate, value));
-}
-
-export const minItemSide = 0.2;
-export const maxItemSide = 20;
-
-export function clampItemSide(value: number): number {
-  return Math.min(maxItemSide, Math.max(minItemSide, value));
-}
-
-export const minOpeningWidth = 0.4;
-export const maxOpeningWidth = 10;
-
-export function clampOpeningWidth(value: number): number {
-  return Math.min(maxOpeningWidth, Math.max(minOpeningWidth, value));
-}
+// Home loads these few helpers without the rest of the plan's view model.
+export * from "./floorplan-limits";
+import {
+  clampCoordinate,
+  clampDimension,
+  clampItemSide,
+  clampOpeningWidth,
+  maxCoordinate,
+  pruneMissingFloorplanAreas,
+  snapMeters,
+} from "./floorplan-limits";
 
 const openingWidths: Record<FloorplanOpeningKind, number> = {
   door: 0.8,
@@ -210,8 +191,8 @@ export interface IsoFrame {
 
 /** The viewBox around a floor, with room for its walls, plinth and furniture. */
 export function isoFrame(bounds: FloorBounds): IsoFrame {
-  const left = isoPoint(bounds.minX, bounds.maxY)[0] - 48;
-  const right = isoPoint(bounds.maxX, bounds.minY)[0] + 48;
+  const left = isoPoint(bounds.minX, bounds.maxY)[0] - 18;
+  const right = isoPoint(bounds.maxX, bounds.minY)[0] + 18;
   const top = isoPoint(bounds.minX, bounds.minY)[1] - 80;
   const bottom = isoPoint(bounds.maxX, bounds.maxY)[1] + 36;
   return { x: left, y: top, width: right - left, height: bottom - top };
@@ -370,7 +351,7 @@ export function snapOpeningToWall(
 }
 
 export function formatMeters(value: number, language: string): string {
-  return new Intl.NumberFormat(locale(language), {
+  return numberFormatter(language, {
     maximumFractionDigits: 2,
   }).format(value);
 }
@@ -466,29 +447,6 @@ export function defaultFloorplan(hass: HassLike): FloorplanConfig {
             markers: [],
           },
         ],
-  };
-}
-
-/**
- * Detaches `area_id` from floorplan rooms whose Home Assistant area was
- * deleted, keeping a visible label so saving any dashboard setting succeeds.
- */
-export function pruneMissingFloorplanAreas(
-  floorplan: FloorplanConfig,
-  areas: HassLike["areas"],
-): FloorplanConfig {
-  return {
-    floors: floorplan.floors.map((floor) => ({
-      ...floor,
-      rooms: floor.rooms.map((room) => {
-        if (!room.area_id || areas[room.area_id]) return room;
-        const { area_id, ...rest } = room;
-        return {
-          ...rest,
-          label: rest.label?.trim().slice(0, 100) || area_id.slice(0, 100),
-        };
-      }),
-    })),
   };
 }
 
@@ -737,7 +695,7 @@ export function buildFloorplanView(
 ): FloorplanView {
   const t = messages(hass.language);
   const format = (value: number, digits: number) =>
-    new Intl.NumberFormat(locale(hass.language), {
+    numberFormatter(hass.language, {
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     }).format(value);

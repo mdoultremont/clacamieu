@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { HassLike } from "./types";
@@ -24,6 +24,7 @@ async function mount(path: string, admin = false, vacuum = true) {
         state: "docked",
         attributes: {
           supported_features: 8192,
+          battery_level: 100,
           rooms: [{ id: 1, name: "Study" }],
         },
         last_changed: "",
@@ -77,6 +78,19 @@ it("offers both Maison routes and hides the vacuum page when no vacuum exists", 
     absent.shadow.querySelector('a[href="/clacamieu/plus/aspirateur"]'),
   ).toBeNull();
 });
+it("starts a docked vacuum from its status card", async () => {
+  const { shadow, hass } = await mount("/plus/aspirateur");
+  const quick = shadow.querySelector<HTMLButtonElement>(
+    '.tray-card button[aria-label="Clean everything"]',
+  )!;
+  await act(async () => quick.click());
+  expect(hass.callService).toHaveBeenCalledWith(
+    "vacuum",
+    "start",
+    {},
+    { entity_id: "vacuum.example" },
+  );
+});
 it("cleans the chosen rooms through the shared action path and shows its inline error", async () => {
   const { shadow, hass } = await mount("/plus/aspirateur");
   expect(
@@ -87,6 +101,21 @@ it("cleans the chosen rooms through the shared action path and shows its inline 
       element.textContent?.includes(text),
     )!;
   expect(shadow.textContent).toContain("Tap rooms to choose them");
+  // The status has the card's width: its actions sit on their own row, and
+  // its parts wrap whole.
+  const status = shadow.querySelector(".tray-card .tabular-nums")!;
+  expect(status.textContent).toBe("Battery 100 %");
+  expect(status.querySelector("p")!.className).toContain("flex-wrap");
+  const actions = shadow.querySelector<HTMLButtonElement>(
+    '.tray-card button[aria-label="Clean everything"]',
+  )!.parentElement!;
+  expect(actions.contains(status)).toBe(false);
+  expect(actions.previousElementSibling!.contains(status)).toBe(true);
+  expect(actions.querySelector("button")!.textContent).toBe(
+    "Clean everything",
+  );
+  for (const action of actions.querySelectorAll("button"))
+    expect(action.className).toMatch(/\b(h|size)-11\b/);
   expect(button("Clean everything")).toBeDefined();
   await act(async () => {
     button("Study").click();
@@ -134,6 +163,7 @@ it("dispatches more-info from system entity rows", async () => {
         },
       },
     };
+    await new Promise(requestAnimationFrame);
   });
   await act(async () => {
     (shadow.querySelector("section button") as HTMLButtonElement).click();
@@ -173,6 +203,7 @@ it("refreshes the visible map every ten seconds and cleans up on leaving", async
       },
     };
   });
+  await act(async () => vi.advanceTimersToNextFrame());
   await act(async () => {
     visibility([{ isIntersecting: true }]);
   });
@@ -240,6 +271,7 @@ async function mountReorderable(confirms: boolean) {
             : { value: {} },
       ),
     };
+    await new Promise(requestAnimationFrame);
   });
   const button = (text: string) =>
     [...shadow.querySelectorAll("button")].find((element) =>
@@ -289,4 +321,12 @@ it("starts nothing when the rewritten sequence doesn't hold", async () => {
     "The new cleaning order didn't apply, so nothing started.",
   );
   expect(shadow.textContent).toContain("1 Kitchen, 2 Study");
+});
+
+beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
+  await import("./components/system");
+  await import("./components/vacuum");
 });

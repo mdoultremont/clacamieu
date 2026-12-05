@@ -1,6 +1,9 @@
 """Tests for the Maison dashboard panel and its settings."""
 
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import voluptuous as vol
@@ -9,8 +12,10 @@ from homeassistant.components import panel_custom
 from homeassistant.components.frontend import DATA_PANELS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
 from pytest_homeassistant_custom_component.typing import (
     ClientSessionGenerator,
     WebSocketGenerator,
@@ -20,6 +25,12 @@ from custom_components.clacamieu.const import (
     CONF_CONFIGURATION_TYPE,
     CONFIGURATION_TYPE_DASHBOARD,
     DOMAIN,
+)
+from custom_components.clacamieu.dashboard import panel as dashboard_panel
+from custom_components.clacamieu.dashboard.runtime import (
+    MAX_CYCLE_DISMISSALS,
+    DashboardRuntime,
+    DashboardStore,
 )
 from custom_components.clacamieu.dashboard.websocket import (
     FLOORPLAN_ITEM_KINDS,
@@ -60,6 +71,34 @@ async def _ws(
     )
     await client.send_json_auto_id(message)
     return await client.receive_json()
+
+
+async def _set_cycle_appliances(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+    *entity_ids: str,
+) -> None:
+    """Give a Laundry room the cycle display for each entity."""
+    area = area_registry.async_get_or_create("Laundry")
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": [
+                {
+                    "area_id": area.id,
+                    "entities": [
+                        {"entity_id": entity_id, "display": "cycle"}
+                        for entity_id in entity_ids
+                    ],
+                }
+            ],
+        },
+    )
+    assert saved["success"]
 
 
 async def test_flow_creates_a_single_dashboard_entry(
@@ -134,6 +173,30 @@ async def test_panel_handles_the_safe_area_when_home_assistant_allows_it(
     assert calls == [True]
 
 
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_setup_survives_a_missing_bundle(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A partial install logs a warning and skips the panel, without failing."""
+    dist = tmp_path / "dist"
+    monkeypatch.setattr(dashboard_panel, "DIST_PATH", dist)
+
+    entry = await _setup_dashboard(hass)
+
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert _panel(hass) is None
+    assert f"{dist / 'main.js'} is missing" in caplog.text
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    # Once the bundle is back, a reload adds the panel.
+    dist.mkdir()
+    (dist / "main.js").write_text("")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert _panel(hass) is not None
+
+
 async def test_unload_removes_the_panel_and_reload_restores_it(
     recorder_mock: object, enable_custom_integrations: None, hass: HomeAssistant
 ) -> None:
@@ -161,6 +224,7 @@ async def test_settings_default_and_round_trip(
     await _setup_dashboard(hass)
     default = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert default["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": None,
         "security": None,
@@ -209,35 +273,39 @@ async def test_settings_default_and_round_trip(
         "vacuum": {"sections": ["statistics", "shortcuts"]},
         "floorplan": None,
     }
-    for saved in (
-        config,
-        {
-            "home_cards": [],
-            "rooms": [],
-            "security": None,
-            "vacuum": None,
-            "floorplan": {"floors": []},
-        },
-        {
-            "home_cards": None,
-            "rooms": None,
-            "security": None,
-            "vacuum": None,
-            "floorplan": None,
-        },
+    for revision, saved in enumerate(
+        (
+            config,
+            {
+                "home_cards": [],
+                "rooms": [],
+                "security": None,
+                "vacuum": None,
+                "floorplan": {"floors": []},
+            },
+            {
+                "home_cards": None,
+                "rooms": None,
+                "security": None,
+                "vacuum": None,
+                "floorplan": None,
+            },
+        ),
+        start=1,
     ):
         updated = await _ws(
             hass, hass_ws_client, {"type": "clacamieu/dashboard/config/update", **saved}
         )
-        assert updated["result"] == saved
+        assert updated["result"] == {**saved, "revision": revision}
         read_back = await _ws(
             hass, hass_ws_client, {"type": "clacamieu/dashboard/config"}
         )
-        assert read_back["result"] == saved
+        assert read_back["result"] == {**saved, "revision": revision}
         await hass.async_block_till_done()
         assert hass_storage["clacamieu.dashboard"]["version"] == 2
         assert hass_storage["clacamieu.dashboard"]["data"] == {
             **saved,
+            "revision": revision,
             "cycle_dismissals": {},
         }
 
@@ -260,6 +328,7 @@ async def test_settings_migrate_v1_store(
     await _setup_dashboard(hass)
     result = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert result["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": [{"area_id": area_id} for area_id in area_ids] or None,
         "security": None,
@@ -490,6 +559,7 @@ async def test_settings_stored_before_the_floorplan_load_without_one(
     await _setup_dashboard(hass)
     result = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert result["result"] == {
+        "revision": 0,
         "home_cards": [{"id": "summary", "type": "summary"}],
         "rooms": None,
         "security": None,
@@ -718,6 +788,12 @@ async def test_settings_reject_unknown_floorplan_areas(
         {"home_cards": [{"id": "a", "type": "entities", "entity_ids": []}]},
         {"home_cards": [{"id": "a", "type": "entities", "title": "Devices"}]},
         {"home_cards": [{"id": "", "type": "summary"}]},
+        {"home_cards": [{"id": "a" * 101, "type": "power"}]},
+        {
+            "home_cards": [
+                {"id": "a", "type": "entities", "title": "a" * 201, "entity_ids": []}
+            ]
+        },
         {"home_cards": [{"type": "summary"}]},
         {"home_cards": [{"id": "a", "type": "summary"}, {"id": "a", "type": "rooms"}]},
         {"home_cards": [{"id": "a", "type": "alarm", "entity_id": "vacuum.other"}]},
@@ -835,6 +911,9 @@ async def test_settings_reject_unknown_floorplan_areas(
         },
         {"security": {"hidden_entity_ids": ["bad"]}},
         {"security": {"hidden_entity_ids": ["binary_sensor.door"] * 2}},
+        {"expected_revision": False},
+        {"expected_revision": True},
+        {"home_cards": [{"type": "rooms", "id": "favorites", "area_ids": ["unknown"]}]},
         {"vacuum": {"sections": ["map"]}},
         {"vacuum": {"sections": ["rooms", "rooms"]}},
     ],
@@ -864,6 +943,7 @@ async def test_settings_reject_invalid_updates(
     assert result["error"]["code"] == "invalid_format"
     read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
     assert read_back["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": None,
         "security": None,
@@ -913,6 +993,7 @@ async def test_settings_reject_unknown_areas_and_non_admins(
         hass_read_only_access_token,
     )
     assert non_admin_read["result"] == {
+        "revision": 0,
         "home_cards": None,
         "rooms": None,
         "security": None,
@@ -927,10 +1008,12 @@ async def test_any_user_dismisses_a_finished_cycle_for_every_device(
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
     hass_read_only_access_token: str,
+    area_registry: ar.AreaRegistry,
 ) -> None:
     """A dismissal keeps the latest cycle end and survives settings updates."""
     hass.states.async_set("switch.washer", "on")
     entry = await _setup_dashboard(hass)
+    await _set_cycle_appliances(hass, hass_ws_client, area_registry, "switch.washer")
     empty = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
     assert empty["result"] == {"dismissed": {}}
 
@@ -963,6 +1046,7 @@ async def test_any_user_dismisses_a_finished_cycle_for_every_device(
     )
     await hass.async_block_till_done()
     assert hass_storage["clacamieu.dashboard"]["data"] == {
+        "revision": 2,
         "home_cards": [],
         "rooms": None,
         "security": None,
@@ -994,10 +1078,14 @@ async def test_cycle_dismissal_rejects_unknown_entities_and_bad_times(
     hass_ws_client: WebSocketGenerator,
     message: dict[str, Any],
     code: str,
+    area_registry: ar.AreaRegistry,
 ) -> None:
     """Only existing entities and valid timestamps are stored."""
     hass.states.async_set("switch.washer", "on")
     await _setup_dashboard(hass)
+    await _set_cycle_appliances(
+        hass, hass_ws_client, area_registry, "switch.washer", "switch.missing"
+    )
     result = await _ws(
         hass,
         hass_ws_client,
@@ -1006,3 +1094,359 @@ async def test_cycle_dismissal_rejects_unknown_entities_and_bad_times(
     assert result["error"]["code"] == code
     read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
     assert read_back["result"] == {"dismissed": {}}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycle_dismissal_rejects_a_cycle_that_ends_in_the_future(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """A phone's clock may run a few minutes ahead, and no further."""
+    hass.states.async_set("switch.washer", "on")
+    await _setup_dashboard(hass)
+    await _set_cycle_appliances(hass, hass_ws_client, area_registry, "switch.washer")
+    now = datetime(2026, 11, 8, 12, tzinfo=UTC)
+
+    async def dismiss(ended: datetime) -> dict[str, Any]:
+        with patch(
+            "custom_components.clacamieu.dashboard.websocket.dt_util.utcnow",
+            return_value=now,
+        ):
+            return await _ws(
+                hass,
+                hass_ws_client,
+                {
+                    "type": "clacamieu/dashboard/cycle/dismiss",
+                    "entity_id": "switch.washer",
+                    "ended_at": ended.isoformat(),
+                },
+            )
+
+    late = await dismiss(now + timedelta(minutes=6))
+    assert late["error"]["code"] == "invalid_format"
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
+    assert read_back["result"] == {"dismissed": {}}
+
+    skewed = now + timedelta(minutes=4)
+    accepted = await dismiss(skewed)
+    assert accepted["result"] == {"dismissed": {"switch.washer": skewed.isoformat()}}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycle_dismissal_keeps_to_the_configured_cycle_appliances(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Once rooms name cycle appliances, only those can be dismissed."""
+    hass.states.async_set("switch.washer", "on")
+    hass.states.async_set("switch.lamp", "on")
+    area = area_registry.async_create("Laundry")
+    await _setup_dashboard(hass)
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": None,
+            "rooms": [
+                {
+                    "area_id": area.id,
+                    "entities": [
+                        {"entity_id": "switch.washer", "display": "cycle"},
+                        {"entity_id": "switch.lamp", "display": "control"},
+                    ],
+                }
+            ],
+        },
+    )
+    assert saved["success"]
+
+    async def dismiss(entity_id: str) -> dict[str, Any]:
+        return await _ws(
+            hass,
+            hass_ws_client,
+            {
+                "type": "clacamieu/dashboard/cycle/dismiss",
+                "entity_id": entity_id,
+                "ended_at": "2026-11-08T10:15:00Z",
+            },
+        )
+
+    assert (await dismiss("switch.lamp"))["error"]["code"] == "invalid_format"
+    assert (await dismiss("switch.washer"))["result"] == {
+        "dismissed": {"switch.washer": "2026-11-08T10:15:00+00:00"}
+    }
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycle_dismissal_needs_a_configured_cycle_appliance(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Without any cycle appliance in the settings, nothing can be dismissed."""
+    hass.states.async_set("switch.washer", "on")
+    await _setup_dashboard(hass)
+    rejected = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/cycle/dismiss",
+            "entity_id": "switch.washer",
+            "ended_at": "2026-11-08T10:15:00Z",
+        },
+    )
+    assert rejected["error"]["code"] == "invalid_format"
+    read_back = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
+    assert read_back["result"] == {"dismissed": {}}
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_cycles_keep_to_the_entities_a_user_can_read(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_user: MockUser,
+    hass_read_only_access_token: str,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """A restricted user neither sees nor dismisses another entity's cycle."""
+    hass.states.async_set("switch.washer", "on")
+    hass.states.async_set("switch.dryer", "on")
+    await _setup_dashboard(hass)
+    await _set_cycle_appliances(
+        hass, hass_ws_client, area_registry, "switch.washer", "switch.dryer"
+    )
+    hass_read_only_user.mock_policy(
+        {"entities": {"entity_ids": {"switch.dryer": {"read": True}}}}
+    )
+
+    async def dismiss(entity_id: str, token: str | None = None) -> dict[str, Any]:
+        return await _ws(
+            hass,
+            hass_ws_client,
+            {
+                "type": "clacamieu/dashboard/cycle/dismiss",
+                "entity_id": entity_id,
+                "ended_at": "2026-11-08T10:15:00Z",
+            },
+            token,
+        )
+
+    ended = "2026-11-08T10:15:00+00:00"
+    assert (await dismiss("switch.washer"))["result"] == {
+        "dismissed": {"switch.washer": ended}
+    }
+    denied = await dismiss("switch.washer", hass_read_only_access_token)
+    assert denied["error"]["code"] == "unauthorized"
+    # An entity the user cannot read answers the same whether or not it exists.
+    hidden = await dismiss("switch.missing", hass_read_only_access_token)
+    assert hidden["error"]["code"] == "unauthorized"
+    allowed = await dismiss("switch.dryer", hass_read_only_access_token)
+    assert allowed["result"] == {"dismissed": {"switch.dryer": ended}}
+    restricted = await _ws(
+        hass,
+        hass_ws_client,
+        {"type": "clacamieu/dashboard/cycles"},
+        hass_read_only_access_token,
+    )
+    assert restricted["result"] == {"dismissed": {"switch.dryer": ended}}
+    everything = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/cycles"})
+    assert everything["result"] == {
+        "dismissed": {"switch.washer": ended, "switch.dryer": ended}
+    }
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_settings_keep_to_the_entities_a_user_can_read(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    hass_read_only_user: MockUser,
+    hass_read_only_access_token: str,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """A restricted user's settings name no entity that user cannot read."""
+    kitchen = area_registry.async_get_or_create("Kitchen")
+    bedroom = area_registry.async_get_or_create("Bedroom")
+    await _setup_dashboard(hass)
+    registry = er.async_get(hass)
+    for name, area in (("open", kitchen), ("secret", kitchen), ("private", bedroom)):
+        entry = registry.async_get_or_create(
+            "light", "test", name, suggested_object_id=name
+        )
+        registry.async_update_entity(entry.entity_id, area_id=area.id)
+    floorplan = _floorplan(kitchen.id)
+    floorplan["floors"][0]["rooms"].append(
+        {**floorplan["floors"][0]["rooms"][0], "id": "bedroom", "area_id": bedroom.id}
+    )
+    floorplan["floors"][0]["markers"] = [
+        {"entity_id": "light.open", "x": 1, "y": 1},
+        {"entity_id": "light.secret", "x": 2, "y": 2},
+    ]
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/dashboard/config/update",
+            "home_cards": [
+                {"id": "rooms", "type": "rooms", "area_ids": [kitchen.id, bedroom.id]},
+                {"id": "summary", "type": "summary"},
+                {"id": "alarm", "type": "alarm", "entity_id": "alarm_control_panel.a"},
+                {"id": "robot", "type": "vacuum", "entity_id": "vacuum.open"},
+                {
+                    "id": "devices",
+                    "type": "entities",
+                    "title": "Devices",
+                    "entity_ids": ["switch.secret", "switch.open"],
+                },
+            ],
+            "rooms": [
+                {
+                    "area_id": kitchen.id,
+                    "temperature_entity_id": "sensor.secret_temperature",
+                    "humidity_entity_id": None,
+                    "co2_entity_id": "sensor.open_co2",
+                    "entities": [
+                        {"entity_id": "switch.secret", "display": "cycle"},
+                        {"entity_id": "switch.open", "display": "power"},
+                    ],
+                },
+                {"area_id": bedroom.id, "hidden": True},
+            ],
+            "security": {
+                "hidden_entity_ids": ["binary_sensor.secret", "binary_sensor.open"]
+            },
+            "floorplan": floorplan,
+        },
+    )
+    assert saved["success"]
+    hass_read_only_user.mock_policy(
+        {
+            "entities": {
+                "entity_ids": {
+                    entity_id: {"read": True}
+                    for entity_id in (
+                        "vacuum.open",
+                        "switch.open",
+                        "sensor.open_co2",
+                        "binary_sensor.open",
+                        "light.open",
+                    )
+                }
+            }
+        }
+    )
+
+    restricted = await _ws(
+        hass,
+        hass_ws_client,
+        {"type": "clacamieu/dashboard/config"},
+        hass_read_only_access_token,
+    )
+
+    result = restricted["result"]
+    assert result["revision"] == saved["result"]["revision"]
+    assert result["home_cards"] == [
+        {"id": "rooms", "type": "rooms", "area_ids": [kitchen.id]},
+        {"id": "summary", "type": "summary"},
+        {"id": "robot", "type": "vacuum", "entity_id": "vacuum.open"},
+        {
+            "id": "devices",
+            "type": "entities",
+            "title": "Devices",
+            "entity_ids": ["switch.open"],
+        },
+    ]
+    assert result["rooms"] == [
+        {
+            "area_id": kitchen.id,
+            "humidity_entity_id": None,
+            "co2_entity_id": "sensor.open_co2",
+            "entities": [{"entity_id": "switch.open", "display": "power"}],
+        },
+    ]
+    assert result["security"] == {"hidden_entity_ids": ["binary_sensor.open"]}
+    assert result["floorplan"]["floors"][0]["markers"] == [
+        {"entity_id": "light.open", "x": 1.0, "y": 1.0}
+    ]
+    assert (
+        result["floorplan"]["floors"][0]["rooms"] == floorplan["floors"][0]["rooms"][:2]
+    )
+    assert "secret" not in str(result)
+    # An admin still reads everything, and the stored settings are untouched.
+    everything = await _ws(hass, hass_ws_client, {"type": "clacamieu/dashboard/config"})
+    assert everything["result"] == saved["result"]
+    assert "light.secret" in str(everything["result"])
+
+
+async def test_cycle_dismissals_drop_the_oldest_past_the_cap(
+    hass: HomeAssistant,
+) -> None:
+    """The stored dismissals stay bounded, and the newest one is kept."""
+    runtime = DashboardRuntime(hass)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    runtime.cycle_dismissals = {
+        f"switch.plug_{index}": (start + timedelta(minutes=index)).isoformat()
+        for index in range(MAX_CYCLE_DISMISSALS)
+    }
+    await runtime.async_dismiss_cycle("switch.washer", start + timedelta(days=1))
+    assert len(runtime.cycle_dismissals) == MAX_CYCLE_DISMISSALS
+    assert "switch.plug_0" not in runtime.cycle_dismissals
+    assert "switch.plug_1" in runtime.cycle_dismissals
+    assert "switch.washer" in runtime.cycle_dismissals
+
+
+async def test_failed_dashboard_save_can_retry(hass: HomeAssistant) -> None:
+    """A dropped write leaves both snapshots available for retry."""
+    runtime = DashboardRuntime(hass)
+    changes = {"rooms": [], "expected_revision": 0}
+    ended = datetime(2026, 1, 1, tzinfo=UTC)
+    with patch.object(DashboardStore, "async_save", new_callable=AsyncMock):
+        with pytest.raises(HomeAssistantError, match="not persisted"):
+            await runtime.async_update(changes)
+        with pytest.raises(HomeAssistantError, match="not persisted"):
+            await runtime.async_dismiss_cycle("switch.washer", ended)
+    assert runtime.revision == 0
+    assert runtime.config.rooms is None
+    assert runtime.cycle_dismissals == {}
+    assert await runtime.async_update(changes)
+    await runtime.async_dismiss_cycle("switch.washer", ended)
+    assert runtime.revision == 1
+    assert runtime.cycle_dismissals == {"switch.washer": ended.isoformat()}
+
+
+@pytest.mark.parametrize(
+    "saved", ["bad date", "2026-02-31T12:00:00", "2026-02-01T12:00:00"]
+)
+async def test_malformed_cycle_timestamp(hass: HomeAssistant, saved: str) -> None:
+    """Replace a stored dismissal without a comparable timestamp."""
+    runtime = DashboardRuntime(hass)
+    runtime.cycle_dismissals["switch.washer"] = saved
+    ended = datetime(2026, 1, 1, tzinfo=UTC)
+    await runtime.async_dismiss_cycle("switch.washer", ended)
+    assert runtime.cycle_dismissals["switch.washer"] == ended.isoformat()
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_dashboard_revision_and_optional_sections(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Check revision conflicts, omitted settings, and explicit clears."""
+    await _setup_dashboard(hass)
+    msg = {
+        "type": "clacamieu/dashboard/config/update",
+        "home_cards": None,
+        "rooms": None,
+    }
+    sections = {
+        "security": {"hidden_entity_ids": []},
+        "vacuum": {"sections": []},
+        "floorplan": {"floors": []},
+    }
+    first = await _ws(hass, hass_ws_client, {**msg, **sections, "expected_revision": 0})
+    assert first["result"]["revision"] == 1
+    stale = await _ws(hass, hass_ws_client, {**msg, "expected_revision": 0})
+    assert stale["error"]["code"] == "conflict"
+    updated = await _ws(hass, hass_ws_client, {**msg, "expected_revision": 1})
+    assert updated["result"] == {**first["result"], "revision": 2}
+    cleared = await _ws(hass, hass_ws_client, {**msg, "floorplan": None})
+    assert cleared["result"] == {**updated["result"], "floorplan": None, "revision": 3}

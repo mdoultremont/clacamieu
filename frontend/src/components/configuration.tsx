@@ -1,4 +1,6 @@
-import { useReducer, useRef, useState } from "react";
+import { Co2Label } from "./co2-label";
+import { guardNavigation } from "../navigation";
+import { useMemo, useEffect, useReducer, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -17,7 +19,7 @@ import {
 } from "../config-editor";
 import { numeric } from "../home-view";
 import { buildRoomCards, hasHomeContent, roomCardSize } from "../room-card";
-import { locale, messages } from "../i18n";
+import { numberFormatter, messages } from "../i18n";
 import {
   climateSensors,
   entityArea,
@@ -110,7 +112,7 @@ function entityValue(hass: HassLike, id: string) {
   const value = numeric(entity.state);
   return (
     hass.formatEntityState?.(entity) ??
-    `${value === null ? entity.state : new Intl.NumberFormat(locale(hass.language), { maximumFractionDigits: 2 }).format(value)} ${entity.attributes.unit_of_measurement ?? ""}`.trim()
+    `${value === null ? entity.state : numberFormatter(hass.language, { maximumFractionDigits: 2 }).format(value)} ${entity.attributes.unit_of_measurement ?? ""}`.trim()
   );
 }
 
@@ -133,6 +135,30 @@ export function Configuration({
     "ready",
   );
   const saving = useRef(false);
+  const initial = useRef(state.config);
+  const [leave, setLeave] = useState<(() => void) | null>(null);
+  // Compared by content, so a move that is put back does not count.
+  const dirty = useRef(false);
+  dirty.current = useMemo(
+    () => JSON.stringify(state.config) !== JSON.stringify(initial.current),
+    [state.config],
+  );
+  useEffect(() => {
+    const removeGuard = guardNavigation((proceed) => {
+      if (!dirty.current) return false;
+      setLeave(() => proceed);
+      return true;
+    });
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirty.current) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      removeGuard();
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, []);
+
   const t = messages(hass.language);
   const titles = cardTitles(hass.language);
   const lists = editorLists(state);
@@ -152,6 +178,8 @@ export function Configuration({
     setSaveState("saving");
     try {
       await onSave(state.config);
+      dirty.current = false;
+      onCancel();
     } catch {
       setSaveState("error");
     } finally {
@@ -167,13 +195,46 @@ export function Configuration({
   }
   return (
     <main className="page-scroll" aria-busy={saveState === "saving"}>
+      <AlertDialog
+        open={leave !== null}
+        onOpenChange={(open) => {
+          if (!open) setLeave(null);
+        }}
+      >
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t.floorplanDiscardTitle}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t.configDiscardDescription}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="group-data-[size=sm]/alert-dialog-content:grid-cols-1">
+            <AlertDialogCancel className="min-h-11">
+              {t.floorplanDiscardKeep}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="min-h-11"
+              onClick={() => {
+                // The draft is given up, so the guard must not ask again.
+                dirty.current = false;
+                leave?.();
+              }}
+            >
+              {t.floorplanDiscardConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="page-content config-content">
         <header className="config-header">
           <Button
             variant="ghost"
             className="min-h-11 min-w-11 px-2"
             disabled={saveState === "saving"}
-            onClick={onCancel}
+            onClick={() =>
+              dirty.current ? setLeave(() => onCancel) : onCancel()
+            }
           >
             {t.cancel}
           </Button>
@@ -670,7 +731,7 @@ function RoomOptions({
         return (
           <div key={key} className="space-y-2">
             <label htmlFor={`room-${key}`} className="block font-medium">
-              {t[label]}
+              <Co2Label text={t[label]} />
             </label>
             <Select
               value={selected ?? "automatic"}

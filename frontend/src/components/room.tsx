@@ -1,7 +1,9 @@
+import { Co2Label } from "./co2-label";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
+  ChevronRight,
   Lightbulb,
   MoveRight,
   SlidersHorizontal,
@@ -12,9 +14,19 @@ import {
   Wind,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useMemo,
+  useRef,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { messages } from "../i18n";
 import { formatEnergy, formatWatts, runningWatts } from "../plug-power-view";
+import { buildRoomView } from "../room-view";
 import type {
   RoomDevice,
   RoomElement,
@@ -22,6 +34,7 @@ import type {
   RoomView,
 } from "../room-view";
 import type {
+  DashboardConfig,
   HassLike,
   PlugReading,
   RoomEntityConfig,
@@ -29,14 +42,13 @@ import type {
 } from "../types";
 import { cycleDetail, type CycleState } from "../cycle-view";
 import { useCycles } from "../use-cycles";
-import { useEnergyToday } from "../use-energy";
+import { useEnergyToday } from "../use-energy-today";
 import { climateTrend, type ClimateTrend } from "../climate-trend";
 import { useClimateHistory } from "../use-climate-history";
 import type { RoomLighting } from "../room-lighting";
-import { AirMeter } from "./air-meter";
+import { AirMeter, co2Scale, meterPercent } from "./air-meter";
 import { entityIcons } from "./entity-icon";
 import { SensorRows } from "./sensor-rows";
-import { RoomCustomization } from "./room-customization";
 import { RoomHeatingSection } from "./room-heating";
 import { cn } from "cn";
 import { BackLink } from "./back-link";
@@ -54,10 +66,32 @@ import {
 import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
 
+// Drag and drop and the drawer load when an admin first opens the editor.
+const RoomCustomization = lazy(() =>
+  import("./room-customization").then((module) => ({
+    default: module.RoomCustomization,
+  })),
+);
+
 type ActionProps = {
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => Promise<boolean>;
 };
+
+export function RoomScreen({
+  areaId,
+  config,
+  ...props
+}: Omit<Parameters<typeof Room>[0], "view"> & {
+  areaId: string;
+  config: DashboardConfig;
+}) {
+  const view = useMemo(
+    () => buildRoomView(props.hass, config, areaId),
+    [props.hass, config, areaId],
+  );
+  return view && <Room {...props} view={view} />;
+}
 
 export function Room({
   view,
@@ -65,9 +99,8 @@ export function Room({
   lighting,
   language,
   onMoreInfo,
-  busy,
+  isBusy,
   onAction,
-  error,
   onCustomize,
   now,
 }: {
@@ -77,19 +110,27 @@ export function Room({
   lighting: RoomLighting | null;
   onMoreInfo: (entityId: string) => void;
   language: string;
-  error: string | null;
   /** Saves the room's element order and displays; absent for non-admins. */
   onCustomize?: (entities: RoomEntityConfig[]) => Promise<void>;
 } & ActionProps) {
   const t = messages(language);
   const [customizing, setCustomizing] = useState(false);
+  // Stays mounted after the first open, so the drawer can animate closed.
+  const [customizationOpened, setCustomizationOpened] = useState(false);
   const shown = <T extends RoomElement>(elements: T[]) =>
     elements.filter((element) => element.display !== "hidden");
   const lights = shown(view.lights);
   const devices = shown(view.devices);
   const sensors = shown(view.sensors).sort(
-    (a, b) => Number(b.active) - Number(a.active),
+    (a, b) =>
+      Number(b.available) - Number(a.available) ||
+      Number(b.active) - Number(a.active),
   );
+  const unavailable = sensors.filter((sensor) => !sensor.available);
+  const visibleSensors =
+    unavailable.length > 1
+      ? sensors.filter((sensor) => sensor.available)
+      : sensors;
   const today = useEnergyToday(
     hass,
     devices.flatMap((device) =>
@@ -124,7 +165,10 @@ export function Room({
               className="size-11 shrink-0 text-muted-foreground"
               aria-label={t.customizeRoom}
               title={t.customizeRoom}
-              onClick={() => setCustomizing(true)}
+              onClick={() => {
+                setCustomizationOpened(true);
+                setCustomizing(true);
+              }}
             >
               <SlidersHorizontal />
             </Button>
@@ -139,18 +183,13 @@ export function Room({
             .join(" · ")}
         </p>
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       {lighting ? (
         <LightingTray
           name={view.name}
           lighting={lighting}
           lights={lights}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
         />
       ) : (
@@ -165,7 +204,7 @@ export function Room({
                 <LightRows
                   lights={lights}
                   language={language}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               </div>
@@ -185,7 +224,7 @@ export function Room({
                       label: scene.name,
                     },
                   }))}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               </section>
@@ -225,7 +264,7 @@ export function Room({
                 device={device}
                 language={language}
                 onMoreInfo={onMoreInfo}
-                busy={busy}
+                isBusy={isBusy}
                 onAction={onAction}
               />
             ),
@@ -243,7 +282,10 @@ export function Room({
             )
           }
           info={
-            [view.comfort, view.outdoor && `${t.outside} ${view.outdoor}`]
+            [
+              (!view.air || view.air === "good") && view.comfort,
+              view.outdoor && `${t.outside} ${view.outdoor}`,
+            ]
               .filter(Boolean)
               .join(" · ") || undefined
           }
@@ -255,7 +297,7 @@ export function Room({
         <RoomHeatingSection
           heaters={view.heaters}
           language={language}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
           onMoreInfo={onMoreInfo}
         />
@@ -265,22 +307,49 @@ export function Room({
           <h2 className="px-1 text-xs font-medium text-muted-foreground">
             {t.sensors}
           </h2>
-          <SensorRows
-            sensors={sensors}
-            hass={hass}
-            now={now}
-            onMoreInfo={onMoreInfo}
-          />
+          {visibleSensors.length > 0 && (
+            <SensorRows
+              sensors={visibleSensors}
+              hass={hass}
+              now={now}
+              onMoreInfo={onMoreInfo}
+            />
+          )}
+          {unavailable.length > 1 && (
+            <Tray>
+              <details className="group">
+                <summary
+                  className={cn(
+                    trayLine,
+                    "min-h-11 cursor-pointer list-none justify-between [&::-webkit-details-marker]:hidden",
+                  )}
+                >
+                  {t.unavailableSensors(unavailable.length)}
+                  <ChevronRight className="size-4 shrink-0 group-open:hidden" />
+                  <ChevronDown className="hidden size-4 shrink-0 group-open:block" />
+                </summary>
+                <SensorRows
+                  bare
+                  sensors={unavailable}
+                  hass={hass}
+                  now={now}
+                  onMoreInfo={onMoreInfo}
+                />
+              </details>
+            </Tray>
+          )}
         </section>
       )}
-      {onCustomize && (
-        <RoomCustomization
-          view={view}
-          language={language}
-          open={customizing}
-          onOpenChange={setCustomizing}
-          onSave={onCustomize}
-        />
+      {onCustomize && customizationOpened && (
+        <Suspense fallback={null}>
+          <RoomCustomization
+            view={view}
+            language={language}
+            open={customizing}
+            onOpenChange={setCustomizing}
+            onSave={onCustomize}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -354,7 +423,7 @@ function DeviceTile({
   device,
   language,
   onMoreInfo,
-  busy,
+  isBusy,
   onAction,
 }: {
   device: RoomDevice;
@@ -390,7 +459,7 @@ function DeviceTile({
               size="icon"
               className="size-11"
               aria-label={action.label}
-              disabled={busy || !device.available}
+              disabled={isBusy(device.id) || !device.available}
               onClick={() => onAction(action)}
             >
               {i === 0 ? <ArrowUp /> : <ArrowDown />}
@@ -401,7 +470,7 @@ function DeviceTile({
             <Switch
               aria-label={device.name}
               checked={device.on}
-              disabled={busy || !device.available}
+              disabled={isBusy(device.id) || !device.available}
               onCheckedChange={() => onAction(device.actions[0])}
             />
           </span>
@@ -522,7 +591,7 @@ function CycleTile({
 
 function SceneChips({
   scenes,
-  busy,
+  isBusy,
   onAction,
 }: {
   scenes: { id: string; name: string; action: ServiceAction }[];
@@ -533,7 +602,7 @@ function SceneChips({
         <Button
           key={scene.id}
           variant="secondary"
-          disabled={busy}
+          disabled={isBusy(scene.action.entityId)}
           className="min-h-11 shrink-0 rounded-full px-4"
           onClick={() => onAction(scene.action)}
         >
@@ -547,10 +616,14 @@ function SceneChips({
 function Brightness({
   light,
   language,
-  busy,
+  isBusy,
   onAction,
 }: { light: RoomLight; language: string } & ActionProps) {
   const [value, setValue] = useState(light.brightness ?? 100);
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setValue(light.brightness ?? 100);
+  }, [light.brightness]);
   return (
     <Item size="sm" role="listitem">
       <ItemMedia className="text-muted-foreground">
@@ -564,7 +637,17 @@ function Brightness({
           min={1}
           max={100}
           step={1}
-          disabled={busy || !light.available}
+          disabled={isBusy(light.id) || !light.available}
+          onPointerDownCapture={() => {
+            dragging.current = true;
+          }}
+          onPointerUpCapture={() => {
+            dragging.current = false;
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+            setValue(light.brightness ?? 100);
+          }}
           onValueChange={([next]) => setValue(next)}
           onValueCommit={async ([next]) => {
             const done = await onAction({
@@ -588,7 +671,7 @@ function Brightness({
 function LightRows({
   lights,
   language,
-  busy,
+  isBusy,
   onAction,
 }: { lights: RoomLight[]; language: string } & ActionProps) {
   const t = messages(language);
@@ -617,7 +700,7 @@ function LightRows({
               <Switch
                 aria-label={light.name}
                 checked={light.on}
-                disabled={busy || !light.available}
+                disabled={isBusy(light.id) || !light.available}
                 onCheckedChange={() =>
                   onAction({
                     domain: "light",
@@ -635,10 +718,10 @@ function LightRows({
         <>
           <ItemSeparator />
           <Brightness
-            key={`${light.id}-${light.brightness}`}
+            key={light.id}
             light={light}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
         </>
@@ -671,7 +754,10 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
           style={{ gridTemplateColumns: `repeat(${readings.length}, 1fr)` }}
         >
           {readings.map((sensor) => (
-            <div key={sensor.label} className="min-w-0 px-3 first:pl-0 last:pr-0">
+            <div
+              key={sensor.label}
+              className="min-w-0 px-3 first:pl-0 last:pr-0"
+            >
               <dt className="truncate text-xs text-muted-foreground">
                 {t[sensor.label]}
               </dt>
@@ -695,9 +781,11 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
         </dl>
       )}
       {co2 && (
-        <div className={cn("space-y-2", readings.length > 0 && "border-t pt-4")}>
+        <div
+          className={cn("space-y-2", readings.length > 0 && "border-t pt-4")}
+        >
           <div className="flex items-baseline justify-between gap-3">
-            <p className="text-xs text-muted-foreground">{t.co2}</p>
+            <p className="text-xs text-muted-foreground"><Co2Label text={t.co2} /></p>
             {view.air && (
               <p
                 className={cn(
@@ -724,11 +812,18 @@ function Climate({ view, hass }: { view: RoomView; hass: HassLike }) {
             <Trend trend={trend(co2)} language={hass.language} />
           </div>
           <AirMeter ppm={co2.raw} />
-          <div className="flex justify-between text-[0.625rem] tabular-nums text-muted-foreground">
-            <span>400</span>
-            <span>800</span>
-            <span>1200</span>
-            <span>2000</span>
+          <div className="relative h-4 text-[0.625rem] tabular-nums text-muted-foreground">
+            {[co2Scale.min, ...co2Scale.zones.map((zone) => zone.until)].map(
+              (tick) => (
+                <span
+                  key={tick}
+                  className="absolute -translate-x-1/2 whitespace-nowrap first:translate-x-0 last:-translate-x-full"
+                  style={{ left: `${meterPercent(tick, co2Scale)}%` }}
+                >
+                  {tick}
+                </span>
+              ),
+            )}
           </div>
         </div>
       )}
@@ -741,7 +836,7 @@ function LightingTray({
   lighting,
   lights,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   name: string;
@@ -751,11 +846,10 @@ function LightingTray({
 } & ActionProps) {
   const t = messages(language);
   const [value, setValue] = useState(lighting.brightness ?? 100);
-  const [synced, setSynced] = useState(lighting.brightness);
-  if (synced !== lighting.brightness) {
-    setSynced(lighting.brightness);
-    setValue(lighting.brightness ?? 100);
-  }
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setValue(lighting.brightness ?? 100);
+  }, [lighting.brightness]);
   const { on } = lighting;
   return (
     <Tray>
@@ -785,7 +879,7 @@ function LightingTray({
             <Switch
               aria-label={t.roomLights(name)}
               checked={on}
-              disabled={busy || !lighting.available}
+              disabled={isBusy(lighting.entityId) || !lighting.available}
               onCheckedChange={() => onAction(lighting.toggle)}
             />
           </span>
@@ -800,7 +894,13 @@ function LightingTray({
               min={1}
               max={100}
               step={1}
-              disabled={busy}
+              disabled={isBusy(lighting.entityId)}
+              onPointerDownCapture={() => { dragging.current = true; }}
+              onPointerUpCapture={() => { dragging.current = false; }}
+              onPointerCancel={() => {
+                dragging.current = false;
+                setValue(lighting.brightness ?? 100);
+              }}
               onValueChange={([next]) => setValue(next)}
               onValueCommit={async ([next]) => {
                 const done = await onAction({
@@ -819,7 +919,7 @@ function LightingTray({
           </div>
         )}
         {lighting.scenes.length > 0 && (
-          <SceneChips scenes={lighting.scenes} busy={busy} onAction={onAction} />
+          <SceneChips scenes={lighting.scenes} isBusy={isBusy} onAction={onAction} />
         )}
       </section>
       {lights.length > 0 && (
@@ -841,7 +941,7 @@ function LightingTray({
             <LightRows
               lights={lights}
               language={language}
-              busy={busy}
+              isBusy={isBusy}
               onAction={onAction}
             />
           </div>

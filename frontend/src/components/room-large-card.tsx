@@ -1,3 +1,4 @@
+import { Co2Label } from "./co2-label";
 import { cn } from "cn";
 import { messages } from "../i18n";
 import {
@@ -8,7 +9,8 @@ import {
 import type { ServiceAction } from "../types";
 import { co2Scale, Meter } from "./air-meter";
 import { FooterItem, RoomLightButton, RoomMarks } from "./room-card";
-import { RoomHeaterChip } from "./room-heating";
+import { RoomHeaterChip } from "./room-heater-chip";
+import { prefetchRoom } from "../prefetch";
 import { RouteLink } from "./route-link";
 import { Tray, TrayLine } from "./tray";
 
@@ -27,13 +29,13 @@ export function RoomLargeCard({
   room,
   today,
   language,
-  busy,
+  isBusy,
   onAction,
 }: {
   room: RoomCardData;
   today: Record<string, number | null> | null;
   language: string;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 }) {
   const t = messages(language);
@@ -44,6 +46,7 @@ export function RoomLargeCard({
       <RouteLink
         route={{ screen: "room", areaId: room.id }}
         aria-label={t.openRoom(room.name)}
+        onPointerDown={prefetchRoom}
         className="absolute inset-0 z-10 rounded-[inherit] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 active:bg-foreground/5"
       />
       <div className="tray-card flex flex-col gap-3 px-3 py-[11px]">
@@ -51,7 +54,7 @@ export function RoomLargeCard({
           <RoomLightButton
             room={room}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
           />
           <div className="min-w-0 flex-1">
@@ -83,7 +86,7 @@ export function RoomLargeCard({
             roomTemperature={room.temperature}
             heaters={room.heaters}
             language={language}
-            busy={busy}
+            isBusy={isBusy}
             onAction={onAction}
             className="self-start"
           />
@@ -91,10 +94,10 @@ export function RoomLargeCard({
         {co2 && (
           <div className="flex items-center gap-2.5">
             <dl className="flex shrink-0 items-baseline gap-2">
-              <dt className="text-xs text-muted-foreground">{t.co2}</dt>
+              <dt className="text-xs text-muted-foreground"><Co2Label text={t.co2} /></dt>
               <dd
                 className={cn(
-                  "text-[0.9375rem] font-semibold tracking-tight tabular-nums",
+                  "text-[0.9375rem] font-semibold tabular-nums",
                   levelText[co2.level],
                 )}
               >

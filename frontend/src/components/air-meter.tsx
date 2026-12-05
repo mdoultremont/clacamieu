@@ -34,6 +34,13 @@ export const humidityScale: MeterScale = {
   ],
 };
 
+export function meterPercent(value: number, scale: MeterScale) {
+  return (
+    100 *
+    Math.min(1, Math.max(0, (value - scale.min) / (scale.max - scale.min)))
+  );
+}
+
 export function Meter({
   value,
   scale,
@@ -46,7 +53,6 @@ export function Meter({
   className?: string;
 }) {
   const span = scale.max - scale.min;
-  const position = Math.min(1, Math.max(0, (value - scale.min) / span));
   // The zone holding the value is shown at full color, the others faded.
   const active =
     scale.zones.find((zone) => value < zone.until) ?? scale.zones.at(-1);
@@ -65,7 +71,7 @@ export function Meter({
               key={zone.until}
               className={cn(
                 "h-full rounded-full transition-opacity",
-                zone === active ? "opacity-100" : "opacity-30",
+                zone === active ? "opacity-100" : "opacity-30 dark:opacity-45",
                 levelClass[zone.level],
               )}
               style={{ flexGrow: width }}
@@ -78,7 +84,7 @@ export function Meter({
           "absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-card bg-foreground shadow-sm",
           size === "sm" ? "size-2.5" : "size-3",
         )}
-        style={{ left: `${position * 100}%` }}
+        style={{ left: `${meterPercent(value, scale)}%` }}
       />
     </div>
   );

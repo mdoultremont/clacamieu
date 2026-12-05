@@ -1,7 +1,8 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { Floorplan } from "./components/floorplan";
+import { navigate } from "./navigation";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import { PortalContainerContext } from "./portal-container";
@@ -165,8 +166,7 @@ async function mount(
             hass={fixture()}
             config={withPlan()}
             controllers={new Set()}
-            busy={false}
-            error={null}
+            isBusy={() => false}
             onAction={onAction}
             onSave={onSave}
             {...props}
@@ -286,7 +286,7 @@ describe("the plan", () => {
     await mount();
     const svg = container.querySelector('svg[role="img"]')!;
     expect(svg.getAttribute("aria-label")).toBe("Ground");
-    expect(svg.getAttribute("viewBox")).toBe("-148.5 -80 431 304");
+    expect(svg.getAttribute("viewBox")).toBe("-118.5 -80 371 304");
     // The living room spans 4 by 3 m from the origin.
     expect(
       svg.querySelector('[data-floor="room-1"]')?.getAttribute("points"),
@@ -610,7 +610,7 @@ describe("the plan", () => {
       container.querySelector('[data-room-pill="room-1"]')!.className,
     ).toContain("border");
   });
-  it("selects a tapped room and toggles its lights", async () => {
+  it("selects a room on the first tap and toggles its lights on the next", async () => {
     const { onAction } = await mount();
     const dock = () => container.querySelector("[data-dock]")!;
     expect(dock().getAttribute("data-dock")).toBe("room-1");
@@ -624,6 +624,9 @@ describe("the plan", () => {
     ).not.toBeNull();
     await click(container.querySelector('[data-room="room-1"]')!);
     expect(dock().getAttribute("data-dock")).toBe("room-1");
+    // Coming back to the living room selects it and leaves its lamps alone.
+    expect(onAction).not.toHaveBeenCalled();
+    await click(container.querySelector('[data-room="room-1"]')!);
     // Without a group, the lamps that are on turn off.
     expect(onAction.mock.calls.map(([action]) => action)).toEqual([
       {
@@ -635,6 +638,31 @@ describe("the plan", () => {
     ]);
     await click(container.querySelector('[data-room-pill="room-1"]')!);
     expect(onAction).toHaveBeenCalledTimes(2);
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    expect(onAction).toHaveBeenCalledTimes(2);
+    await click(container.querySelector('[data-dock] [aria-pressed]')!);
+    expect(onAction).toHaveBeenCalledTimes(3);
+  });
+  it("selects without toggling on the Climate layer, however often a room is tapped", async () => {
+    const { onAction } = await mount();
+    await click(button("Climate"));
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    await click(container.querySelector('[data-room-pill="room-1"]')!);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+  it("gives the dock's scenes, its room link, and switch markers a 44 px tap area", async () => {
+    await mount();
+    const dock = container.querySelector("[data-dock]")!;
+    expect(dock.querySelector("a")!.className).toContain("min-h-11");
+    for (const scene of dock.querySelectorAll("[data-scene]"))
+      expect(scene.className).toContain("min-h-11");
+    const kettle = [...container.querySelectorAll("button[title]")].find(
+      (button) => button.getAttribute("title") === "Kettle",
+    )!;
+    // A 32 px marker reaching 6 px further on every side.
+    expect(kettle.className).toContain("size-8");
+    expect(kettle.className).toContain("after:-inset-1.5");
   });
   it("docks the selected room's power, scenes, and a link to its page", async () => {
     const hass = fixture();
@@ -704,15 +732,12 @@ describe("the plan", () => {
       label: "Kettle",
     });
   });
-  it("holds the controls while an action runs and shows its error", async () => {
-    const { onAction } = await mount({ busy: true, error: "The action failed." });
+  it("holds only the control whose action is running", async () => {
+    const { onAction } = await mount({ isBusy: (id) => id === "switch.kettle" });
     expect(button("Kettle").disabled).toBe(true);
-    expect(button("Toggle the lights in Living room").disabled).toBe(true);
-    await click(container.querySelector('[data-room="room-1"]')!);
+    expect(button("Toggle the lights in Living room").disabled).toBe(false);
+    await click(button("Kettle"));
     expect(onAction).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      "The action failed.",
-    );
   });
   it("shows only the chosen layer's markers, and lamps only on Lights", async () => {
     await mount();
@@ -817,6 +842,203 @@ describe("the plan", () => {
     await mount({ onSave: undefined });
     expect(button("Edit floor plan")).toBeUndefined();
     expect(button("Toggle the lights in Living room")).toBeDefined();
+  });
+});
+
+describe("room labels on a measured plan", () => {
+  const crowded = (): DashboardConfig => ({
+    ...withPlan(),
+    floorplan: {
+      floors: [
+        {
+          id: "ground",
+          name: "Ground floor",
+          rooms: [
+            { id: "a", label: "Bathroom", x: 0, y: 0, width: 1.2, height: 1 },
+            { id: "b", label: "Toilet", x: 1.2, y: 0, width: 1, height: 1 },
+            { id: "c", label: "Entrance hall", x: 0, y: 1, width: 1.2, height: 1 },
+            { id: "d", label: "Storage room", x: 1.2, y: 1, width: 1, height: 1 },
+            { id: "e", label: "Living room", x: 2.2, y: 0, width: 4, height: 4 },
+          ],
+          markers: [],
+        },
+      ],
+    },
+  });
+  const boxes = () =>
+    [...container.querySelectorAll<HTMLElement>("[data-room-label]")].map(
+      (label) => {
+        const pill = label.querySelector<HTMLElement>("[data-room-pill]")!;
+        return {
+          id: label.dataset.roomLabel!,
+          left: parseFloat(label.style.left),
+          top: parseFloat(label.style.top),
+          width: parseFloat(pill.style.minWidth),
+          compact: pill.className.includes("px-1.5"),
+        };
+      },
+    );
+  const measured = (width: number) =>
+    vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockReturnValue(width);
+  /** Pairs of labels whose boxes meet, on a plan `width` pixels wide. */
+  function collisions(width: number) {
+    const frame = container.querySelector("svg")!.getAttribute("viewBox")!;
+    const [, , frameWidth, frameHeight] = frame.split(" ").map(Number);
+    const height = (width * frameHeight) / frameWidth;
+    const all = boxes();
+    return all.flatMap((a, i) =>
+      all.slice(i + 1).flatMap((b) =>
+        Math.abs(a.left - b.left) * (width / 100) < (a.width + b.width) / 2 &&
+        // A name-only label is at least 20 px tall.
+        Math.abs(a.top - b.top) * (height / 100) < 20
+          ? [`${a.id}/${b.id}`]
+          : [],
+      ),
+    );
+  }
+  const chip = (id: string) =>
+    container.querySelector<HTMLElement>(`[data-room-chip="${id}"]`)!;
+  const pill = (id: string) =>
+    container.querySelector<HTMLElement>(`[data-room-pill="${id}"]`);
+  /** Two quick touches on the plan, which zoom it in. */
+  const doubleTap = async () => {
+    const frame = container.querySelector<HTMLElement>(".tray-card")!;
+    for (const timeStamp of [1000, 1100])
+      for (const type of ["pointerdown", "pointerup"]) {
+        const event = new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 1,
+          pointerType: "touch",
+          clientX: 10,
+          clientY: 10,
+        });
+        Object.defineProperty(event, "timeStamp", { value: timeStamp });
+        await act(async () => {
+          frame.dispatchEvent(event);
+        });
+      }
+  };
+  it("keeps every room name apart on a desktop, without the phone's strip", async () => {
+    measured(760);
+    await mount({ config: crowded() });
+    expect(boxes()).toHaveLength(5);
+    expect(boxes().every((box) => !box.compact)).toBe(true);
+    expect(collisions(760)).toEqual([]);
+    expect(container.textContent).toContain("Entrance hall");
+    expect(container.querySelector("[data-room-strip]")).toBeNull();
+    expect(container.querySelector("[data-room-dot]")).toBeNull();
+  });
+  it("leaves a phone's plan to the selected room's label and a dot per other room", async () => {
+    measured(350);
+    await mount({ config: crowded() });
+    expect(boxes()).toHaveLength(1);
+    expect(boxes()[0]).toMatchObject({ id: "a", compact: true });
+    const dots = [...container.querySelectorAll<HTMLElement>("[data-room-dot]")];
+    expect(dots.map((dot) => dot.dataset.roomDot)).toEqual(["b", "c", "d", "e"]);
+    for (const dot of dots) {
+      // A dot never takes the tap meant for the room under it.
+      expect(dot.classList.contains("pointer-events-none")).toBe(true);
+      expect(dot.getAttribute("aria-hidden")).toBe("true");
+    }
+    await click(container.querySelector('[data-room="e"]')!);
+    expect(boxes().map((box) => box.id)).toEqual(["e"]);
+    expect(container.querySelector('[data-room-dot="a"]')).not.toBeNull();
+    expect(container.querySelector('[data-dock="e"]')).not.toBeNull();
+  });
+  it("offers every room as a 44 px chip in a scrolling strip under a phone's plan", async () => {
+    measured(350);
+    await mount({ config: crowded() });
+    const strip = container.querySelector<HTMLElement>("[data-room-strip]")!;
+    expect(strip.getAttribute("role")).toBe("group");
+    expect(strip.getAttribute("aria-label")).toBe("Rooms");
+    expect(strip.classList.contains("overflow-x-auto")).toBe(true);
+    const chips = [...strip.querySelectorAll<HTMLElement>("[data-room-chip]")];
+    expect(chips.map((item) => item.textContent)).toEqual([
+      "Bathroom",
+      "Toilet",
+      "Entrance hall",
+      "Storage room",
+      "Living room",
+    ]);
+    for (const item of chips) {
+      expect(item.classList.contains("min-h-11")).toBe(true);
+      expect(item.classList.contains("shrink-0")).toBe(true);
+    }
+    // The strip sits between the plan and the selected room's dock.
+    const dock = container.querySelector<HTMLElement>("[data-dock]")!;
+    expect(strip.nextElementSibling).toBe(dock);
+    expect(chip("a").getAttribute("aria-pressed")).toBe("true");
+    await click(chip("d"));
+    expect(chip("d").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("a").getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector('[data-dock="d"]')).not.toBeNull();
+    expect(boxes().map((box) => box.id)).toEqual(["d"]);
+  });
+  it("selects from the strip without switching the lights", async () => {
+    measured(350);
+    const hass = fixture();
+    await mount({ hass });
+    await click(chip("room-2"));
+    await click(chip("room-2"));
+    expect(hass.callService).not.toHaveBeenCalled();
+  });
+  it("spells out only the selected room's state on a phone", async () => {
+    measured(350);
+    await mount();
+    // The living room is selected: its name, then its lights.
+    expect(pill("room-1")!.querySelectorAll("span")).toHaveLength(2);
+    expect(pill("room-1")!.getAttribute("aria-pressed")).toBe("true");
+    expect(pill("room-2")).toBeNull();
+    expect(chip("room-2").textContent).toBe("Pantry");
+    await click(chip("room-2"));
+    expect(pill("room-1")).toBeNull();
+    expect(pill("room-2")!.getAttribute("aria-pressed")).toBe("true");
+    // Its lamp is on, which the living room's dots keep in their color.
+    for (const dot of [
+      container.querySelector('[data-room-dot="room-1"]')!,
+      chip("room-1").querySelector("span")!,
+    ])
+      expect(dot.className).toContain("bg-glow");
+    expect(chip("room-2").querySelector("span")!.className).not.toContain(
+      "bg-glow",
+    );
+  });
+  it("keeps a room's temperature on its chip on the Climate layer", async () => {
+    measured(350);
+    await mount();
+    await click(chip("room-2"));
+    await click(button("Climate"));
+    expect(chip("room-1").textContent).toMatch(/^Living room 24[.,]5/);
+  });
+  it("brings every room's label back once a phone's plan is zoomed in", async () => {
+    measured(350);
+    await mount({ config: crowded() });
+    await doubleTap();
+    expect(boxes()).toHaveLength(5);
+    expect(boxes().every((box) => box.compact)).toBe(true);
+    // Placed on the plan as it shows on screen, twice as wide.
+    expect(collisions(700)).toEqual([]);
+    expect(container.querySelector("[data-room-dot]")).toBeNull();
+    expect(container.querySelector("[data-room-strip]")).not.toBeNull();
+    // Unselected rooms are one-line chips, as wide as their name needs.
+    expect(pill("b")!.querySelectorAll("span")).toHaveLength(1);
+  });
+  it("keeps the state line on every room of a wide plan", async () => {
+    measured(760);
+    await mount();
+    await click(container.querySelector('[data-room-pill="room-2"]')!);
+    expect(
+      container
+        .querySelector('[data-room-pill="room-1"]')!
+        .querySelectorAll("span"),
+    ).toHaveLength(2);
+  });
+  it("would collide on a phone without the placement", async () => {
+    await mount({ config: crowded() });
+    // jsdom reports no width, so the labels stay on their rooms.
+    expect(collisions(350)).not.toEqual([]);
   });
 });
 
@@ -1212,7 +1434,7 @@ describe("the editor", () => {
       expect(sheet()).toBeNull();
     }
     await click(button("Save"));
-    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan(), expect.objectContaining({ floorplan: plan() }));
   });
   it("names furniture in French for a French user", async () => {
     await mount({ hass: fixture(true, "fr"), config: furnished() });
@@ -1576,19 +1798,74 @@ describe("the editor", () => {
         .getAttribute("aria-label"),
     ).toBe("Redimensionner Living room par le coin supérieur gauche");
   });
-  it("discards the draft on Cancel", async () => {
+  const question = () =>
+    portal.querySelector<HTMLElement>('[data-slot="alert-dialog-content"]');
+  it("leaves an untouched draft on Cancel without asking", async () => {
+    const { onSave } = await edit();
+    await click(button("Cancel"));
+    expect(question()).toBeNull();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
+  });
+  it("asks before Cancel discards a changed draft", async () => {
     const { onSave } = await edit();
     await click(roomButton("room-1"));
     await click(sheetButton("Delete room"));
     await click(button("Cancel"));
+    expect(question()?.textContent).toContain("Discard your changes?");
+    expect(container.querySelector("h1")?.textContent).toBe("Edit floor plan");
+    await click(button("Keep editing"));
+    expect(question()).toBeNull();
+    expect(roomButton("room-1")).toBeNull();
+    await click(button("Cancel"));
+    await click(button("Discard changes"));
     expect(onSave).not.toHaveBeenCalled();
     expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
     expect(container.textContent).toContain("Living room");
   });
+  it("asks in French", async () => {
+    await mount({ hass: fixture(true, "fr") });
+    await click(button("Modifier le plan"));
+    await click(roomButton("room-1"));
+    await click(sheetButton("Supprimer la pièce"));
+    await click(button("Annuler"));
+    expect(question()?.textContent).toContain("Abandonner vos modifications ?");
+    expect(button("Continuer la modification")).toBeDefined();
+    expect(button("Abandonner les modifications")).toBeDefined();
+  });
+  it("holds navigation away from a changed draft until it is discarded", async () => {
+    await edit();
+    await click(roomButton("room-1"));
+    await click(sheetButton("Delete room"));
+    history.replaceState(null, "", "/clacamieu/plus/plan");
+    await act(async () => navigate("/clacamieu/energie"));
+    expect(location.pathname).toBe("/clacamieu/plus/plan");
+    expect(question()).not.toBeNull();
+    await click(button("Discard changes"));
+    expect(location.pathname).toBe("/clacamieu/energie");
+  });
+  it("lets navigation through once the editor is closed", async () => {
+    await edit();
+    await click(button("Cancel"));
+    await act(async () => navigate("/clacamieu/energie"));
+    expect(location.pathname).toBe("/clacamieu/energie");
+  });
+  it("warns before the page unloads with a changed draft", async () => {
+    await edit();
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(unload()).toBe(false);
+    await click(roomButton("room-1"));
+    await click(sheetButton("Delete room"));
+    expect(unload()).toBe(true);
+  });
   it("returns to the plan once the save succeeds", async () => {
     const { onSave, render } = await edit();
     await click(button("Save"));
-    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan());
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(plan(), expect.objectContaining({ floorplan: plan() }));
     await render();
     expect(container.querySelector("h1")?.textContent).toBe("Floor plan");
   });
@@ -1663,6 +1940,65 @@ describe("the Plan page in Maison", () => {
       { entity_id: "light.lamp" },
     );
   });
+  it.each(["security", "floorplan"])("handles a concurrent %s edit while saving the floor plan", async (section) => {
+    const { shadow, hass, stored } = await open("/plus/plan", true, plan());
+    const latest = {
+      ...stored,
+      revision: 3,
+      ...(section === "floorplan" ? { floorplan: { floors: [] } } : {}),
+      security: { hidden_entity_ids: [] },
+    };
+    const updates: Record<string, unknown>[] = [];
+    let current: Record<string, unknown> = stored;
+    vi.mocked(hass.callWS).mockImplementation(async (message) => {
+      if (message.type === "clacamieu/dashboard/config") return current;
+      if (message.type === "clacamieu/dashboard/config/update") {
+        updates.push(message);
+        if (updates.length === 1) {
+          current = latest;
+          throw { code: "conflict" };
+        }
+        return message;
+      }
+      return {};
+    });
+    const press = (label: string) =>
+      act(async () => {
+        [...shadow.querySelectorAll("button")]
+          .find(
+            (element) =>
+              element.textContent?.trim() === label ||
+              element.getAttribute("aria-label") === label,
+          )!
+          .click();
+      });
+    await press("Edit floor plan");
+    await act(async () => {
+      shadow.querySelector<HTMLButtonElement>('[data-room="room-2"]')!.click();
+    });
+    await press("Delete room");
+    await press("Save");
+    const expected = plan();
+    expected.floors[0].rooms.pop();
+    if (section === "floorplan") {
+      expect(updates).toHaveLength(1);
+      expect(shadow.querySelector(".action-toast")?.textContent).toContain("Reload latest");
+      await press("Reload latest");
+      expect(shadow.querySelector(".action-toast")).toBeNull();
+      expect(shadow.querySelector('[data-room="room-1"]')).toBeNull();
+      return;
+    }
+    expect(updates).toHaveLength(2);
+    expect(updates[0]).toMatchObject({ expected_revision: 0 });
+    // The retry keeps the other device's Security change and adds the plan.
+    expect(updates[1]).toMatchObject({
+      expected_revision: 3,
+      security: { hidden_entity_ids: [] },
+      floorplan: expected,
+    });
+    expect(shadow.querySelector(".action-toast")).toBeNull();
+    expect(shadow.querySelector("h1")?.textContent).toBe("Floor plan");
+  });
   it("saves the plan with the rest of the settings untouched", async () => {
     const { shadow, hass, stored } = await open("/plus/plan", true, plan());
     const press = (label: string) =>
@@ -1685,10 +2021,18 @@ describe("the Plan page in Maison", () => {
     expected.floors[0].rooms.pop();
     expect(hass.callWS).toHaveBeenCalledWith({
       type: "clacamieu/dashboard/config/update",
+      expected_revision: 0,
       ...stored,
       floorplan: expected,
     });
     expect(shadow.querySelector("h1")?.textContent).toBe("Floor plan");
     expect(shadow.textContent).not.toContain("Pantry");
   });
+});
+
+beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
+  await import("./components/floorplan-editor");
 });

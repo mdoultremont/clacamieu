@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildEnergyLiveView,
   computeNightlyBaseload,
@@ -6,6 +6,7 @@ import {
 } from "./energy-live-view";
 import type { EnergyPrefs, StatisticPoint } from "./energy-view";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
+import { loadNightlyBaseload } from "./use-energy-live";
 
 function fixture(loads: number[]) {
   const hass = {
@@ -104,6 +105,36 @@ describe("live flow", () => {
       roomCount: 2,
       share: 20,
     });
+  });
+  it("merges plugs without a room into the single overflow branch", () => {
+    const { hass, config } = fixture([1, 2, 3, 4, 50]);
+    hass.devices.load4.area_id = null;
+    const view = buildEnergyLiveView(hass, config, null, {}, null);
+    const other = view.branches.filter((b) => b.label === "Other rooms");
+    expect(other).toHaveLength(1);
+    expect(view.branches.map((b) => [b.kind, b.watts])).toEqual([
+      ["room", 4],
+      ["room", 3],
+      ["room", 2],
+      ["other_rooms", 51],
+    ]);
+    expect(other[0]).toMatchObject({
+      roomCount: 1,
+      plugs: [
+        { name: "load0", watts: 1 },
+        { name: "load4", watts: 50 },
+      ],
+    });
+  });
+  it("keeps plugs without a room as one branch when every room fits", () => {
+    const { hass, config } = fixture([1, 2, 50]);
+    hass.devices.load2.area_id = null;
+    const view = buildEnergyLiveView(hass, config, null, {}, null);
+    expect(view.branches.map((b) => [b.kind, b.label, b.watts])).toEqual([
+      ["room", "Other rooms", 50],
+      ["room", "Room 1", 2],
+      ["room", "Room 0", 1],
+    ]);
   });
   it("uses only the positive grid remainder", () => {
     const { hass, config, sensor } = fixture([10, 20, 30, 40]);
@@ -229,5 +260,62 @@ describe("nightly baseload", () => {
     a[0].change = null;
     a[1].change = -1;
     expect(run()).toBeNull();
+  });
+});
+
+describe("loadNightlyBaseload", () => {
+  const minute = 60_000;
+  const now = Date.UTC(2026, 10, 8, 9, 0);
+  const connection = () =>
+    vi.fn(async () => ({})) as unknown as HassLike["callWS"];
+
+  it("shares one Recorder read across visits for fifteen minutes", async () => {
+    const callWS = connection();
+    const first = loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now);
+    // A second visit while the first read is still in flight.
+    const second = loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now);
+    expect(second).toBe(first);
+    await first;
+    await loadNightlyBaseload(
+      callWS,
+      "sensor.grid",
+      "",
+      "UTC",
+      now + 14 * minute,
+    );
+    expect(callWS).toHaveBeenCalledTimes(1);
+    await loadNightlyBaseload(
+      callWS,
+      "sensor.grid",
+      "",
+      "UTC",
+      now + 15 * minute,
+    );
+    expect(callWS).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads again for other sources, another time zone, or another connection", async () => {
+    const callWS = connection();
+    await loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now);
+    await loadNightlyBaseload(callWS, "sensor.other", "", "UTC", now);
+    await loadNightlyBaseload(callWS, "sensor.grid", "", "Europe/Paris", now);
+    expect(callWS).toHaveBeenCalledTimes(3);
+    const reconnected = connection();
+    await loadNightlyBaseload(reconnected, "sensor.grid", "", "UTC", now);
+    expect(reconnected).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not keep a failed read", async () => {
+    const callWS = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({}) as unknown as HassLike["callWS"];
+    await expect(
+      loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now),
+    ).rejects.toThrow("offline");
+    await expect(
+      loadNightlyBaseload(callWS, "sensor.grid", "", "UTC", now),
+    ).resolves.toBeNull();
+    expect(callWS).toHaveBeenCalledTimes(2);
   });
 });

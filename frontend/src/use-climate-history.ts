@@ -1,3 +1,4 @@
+import { pollWhileVisible } from "./use-visibility-polling";
 import { useEffect, useRef, useState } from "react";
 import { trendWindowMinutes, type HistoryPoint } from "./climate-trend";
 import type { HassLike } from "./types";
@@ -30,14 +31,13 @@ export function useClimateHistory(
         })
         .then(
           (result) => active && setHistory(result ?? {}),
-          () => active && setHistory({}),
+          () => undefined,
         );
-    load();
-    const timer = setInterval(load, refreshMs);
+    const stop = pollWhileVisible(load, refreshMs);
     return () => {
       active = false;
-      clearInterval(timer);
+      stop();
     };
-  }, [key]);
+  }, [key, hass.callWS]);
   return history;
 }

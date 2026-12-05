@@ -108,7 +108,7 @@ describe("RoomCard heating chip and drawer", () => {
             room={card}
             today={null}
             language="fr"
-            busy={false}
+            isBusy={() => false}
             onAction={onAction}
           />
         </PortalContainerContext>,
@@ -198,9 +198,8 @@ describe("Room page heating section", () => {
             lighting={null}
             language="fr"
             onMoreInfo={onMoreInfo}
-            busy={false}
+            isBusy={() => false}
             onAction={onAction}
-            error={null}
           />
         </PortalContainerContext>,
       ),
@@ -242,6 +241,118 @@ describe("Room page heating section", () => {
     );
   });
 
+  async function mountRoom(
+    hass: HassLike,
+    onAction: (action: unknown) => Promise<boolean>,
+  ) {
+    container = document.createElement("div");
+    portal = document.createElement("div");
+    document.body.append(container, portal);
+    root = createRoot(container);
+    const render = (next = hass) =>
+      act(async () =>
+        root.render(
+          <PortalContainerContext value={portal}>
+            <Room
+              view={buildRoomView(next, config, "clara")!}
+              hass={next}
+              now={new Date()}
+              lighting={null}
+              language="fr"
+              onMoreInfo={vi.fn()}
+              isBusy={() => false}
+              onAction={onAction}
+            />
+          </PortalContainerContext>,
+        ),
+      );
+    await render();
+    const raise = container.querySelector(
+      'button[aria-label="Monter la consigne de Thermostat Clara"]',
+    ) as HTMLButtonElement;
+    return { render, raise };
+  }
+  const temperatures = (onAction: ReturnType<typeof vi.fn>) =>
+    onAction.mock.calls.map(([action]) => action.data.temperature);
+  // Home Assistant hands over a new object on every state change.
+  const report = (hass: HassLike, temperature: number): HassLike => {
+    const valve = hass.states["climate.clara_trv"];
+    return {
+      ...hass,
+      states: {
+        ...hass.states,
+        "climate.clara_trv": {
+          ...valve,
+          attributes: { ...valve.attributes, temperature },
+        },
+      },
+    };
+  };
+
+  it("steps from the committed target while the valve has not reported it", async () => {
+    vi.useFakeTimers();
+    const onAction = vi.fn(async () => true);
+    const { raise } = await mountRoom(fixture(), onAction);
+
+    await act(async () => {
+      raise.click();
+      raise.click();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(temperatures(onAction)).toEqual([19]);
+
+    // The valve still reports 18°, so the next tap builds on the 19° just sent.
+    await act(async () => raise.click());
+    expect(container.textContent).toContain("19,5°");
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(temperatures(onAction)).toEqual([19, 19.5]);
+  });
+
+  it("steps from the valve's target again once it reports", async () => {
+    vi.useFakeTimers();
+    const hass = fixture();
+    const onAction = vi.fn(async () => true);
+    const { raise, render } = await mountRoom(hass, onAction);
+
+    await act(async () => raise.click());
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    // Someone turned the valve by hand while the commit was on its way.
+    await render(report(hass, 21));
+    expect(container.textContent).toContain("21°");
+    await act(async () => raise.click());
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(temperatures(onAction)).toEqual([18.5, 21.5]);
+  });
+
+  it("drops a committed target the valve never reports", async () => {
+    vi.useFakeTimers();
+    const onAction = vi.fn(async () => true);
+    const { raise } = await mountRoom(fixture(), onAction);
+
+    await act(async () => raise.click());
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(container.textContent).toContain("18,5°");
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(container.textContent).not.toContain("18,5°");
+    await act(async () => raise.click());
+    await act(async () => {
+      vi.advanceTimersByTime(350);
+    });
+    expect(temperatures(onAction)).toEqual([18.5, 18.5]);
+  });
+
   it("reverts pending target when onAction returns false and cancels debounce on mode switch", async () => {
     vi.useFakeTimers();
     const hass = fixture();
@@ -263,9 +374,8 @@ describe("Room page heating section", () => {
             lighting={null}
             language="fr"
             onMoreInfo={vi.fn()}
-            busy={false}
+            isBusy={() => false}
             onAction={onAction}
-            error={null}
           />
         </PortalContainerContext>,
       ),

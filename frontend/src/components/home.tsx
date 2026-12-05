@@ -1,42 +1,29 @@
 import { WeatherIcon } from "./weather-icon";
-import { Fragment, useId, type ReactNode } from "react";
+import { lazy, Suspense, useId, type ReactNode } from "react";
 import { messages } from "../i18n";
-import type {
-  HassLike,
-  HomeView,
-  HomeCardView,
-  ServiceAction,
-} from "../types";
-import { ItemSection } from "./item-section";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemSeparator,
-  ItemTitle,
-} from "./ui/item";
-import { Switch } from "./ui/switch";
+import type { HassLike, HomeView, HomeCardView, ServiceAction } from "../types";
 import { AlarmCard, PowerCard, VacuumCard } from "./home-status";
-import { CycleIslands } from "./cycle-island";
-import { buildCycleChips } from "../cycle-view";
-import { useCycleDismissals, useCycles } from "../use-cycles";
 import type { SecurityView } from "../security-view";
-import type { VacuumView } from "../vacuum-view";
+import type { homeVacuumSummary } from "../home-vacuum-summary";
 import { RoomGrid, useRoomsEnergyToday } from "./room-grid";
 import { hasHomeContent } from "../room-card";
 import { cn } from "cn";
 
+const EntitiesCard = lazy(() => import("./home-entities"));
+const HomeCycles = lazy(() =>
+  import("./cycle-island").then((module) => ({ default: module.HomeCycles })),
+);
+
 type ActionProps = {
   language: string;
   onAction: (action: ServiceAction) => void;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
 };
 
 type StatusProps = {
   hass: HassLike;
   security: SecurityView;
-  vacuum: VacuumView | null;
+  vacuum: ReturnType<typeof homeVacuumSummary>;
 };
 
 export function Home({
@@ -45,43 +32,38 @@ export function Home({
   ...props
 }: { view: HomeView; now: Date } & ActionProps & StatusProps) {
   const t = messages(props.language);
-  const cycles = useCycles(props.hass, view.cycleAppliances, now);
-  const { dismissed, dismiss } = useCycleDismissals(props.hass);
   return (
     <>
       <header className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-2">
-          <h1 className="text-xl font-semibold tracking-tight">{t.home}</h1>
-          <p className="text-muted-foreground">{view.date}</p>
-        </div>
-        {view.weather && (
-          <div className="shrink-0 text-right" aria-label={t.outside}>
-            <p className="flex items-center justify-end gap-1.5 text-xl font-semibold tabular-nums">
-              <WeatherIcon
-                state={view.weather.state}
-                className="size-5 text-muted-foreground"
-              />
-              {view.weather.temperature != null
-                ? `${view.weather.temperature}°`
-                : "—"}
-            </p>
-            <p className="text-muted-foreground">{view.weather.condition}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-2">
+            <h1 className="text-xl font-semibold tracking-tight">{t.home}</h1>
+            <p className="text-muted-foreground">{view.date}</p>
           </div>
-        )}
-      </div>
-        <CycleIslands
-          chips={buildCycleChips(
-            view.cycleAppliances,
-            cycles,
-            dismissed,
-            now.getTime(),
-            props.language,
+          {view.weather && (
+            <div className="shrink-0 text-right" aria-label={t.outside}>
+              <p className="flex items-center justify-end gap-1.5 text-xl font-semibold tabular-nums">
+                <WeatherIcon
+                  state={view.weather.state}
+                  className="size-5 text-muted-foreground"
+                />
+                {view.weather.temperature != null
+                  ? `${view.weather.temperature}°`
+                  : "—"}
+              </p>
+              <p className="text-muted-foreground">{view.weather.condition}</p>
+            </div>
           )}
-          now={now}
-          language={props.language}
-          onDismiss={dismiss}
-        />
+        </div>
+        {view.cycleAppliances.length > 0 && (
+          <Suspense fallback={null}>
+            <HomeCycles
+              hass={props.hass}
+              appliances={view.cycleAppliances}
+              now={now}
+            />
+          </Suspense>
+        )}
       </header>
       {view.cards.map((card) => (
         <HomeCard key={card.id} view={card} {...props} />
@@ -94,12 +76,11 @@ function HomeCard({
   view,
   language,
   onAction,
-  busy,
+  isBusy,
   hass,
   security,
   vacuum,
 }: { view: HomeCardView } & ActionProps & StatusProps) {
-  const id = useId();
   switch (view.type) {
     case "alarm":
       return (
@@ -120,51 +101,15 @@ function HomeCard({
         <RoomsSection
           view={view}
           hass={hass}
-          busy={busy}
+          isBusy={isBusy}
           onAction={onAction}
         />
       );
     case "entities":
       return (
-        <ItemSection title={view.title}>
-          {view.entities.map((entity, index) => (
-            <Fragment key={`${entity.id}-${index}`}>
-              {index > 0 && <ItemSeparator />}
-              <Item role="listitem" size="sm" asChild={!!entity.action}>
-                {entity.action ? (
-                  <label htmlFor={`${id}-${index}`} className="cursor-pointer">
-                    <ItemContent>
-                      <ItemTitle>{entity.name}</ItemTitle>
-                      <ItemDescription className="tabular-nums">
-                        {entity.state}
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions className="switch-target">
-                      <Switch
-                        id={`${id}-${index}`}
-                        aria-label={entity.name}
-                        checked={entity.on}
-                        disabled={busy || !entity.available}
-                        onCheckedChange={() =>
-                          entity.action && onAction(entity.action)
-                        }
-                      />
-                    </ItemActions>
-                  </label>
-                ) : (
-                  <>
-                    <ItemContent>
-                      <ItemTitle>{entity.name}</ItemTitle>
-                      <ItemDescription className="tabular-nums">
-                        {entity.state}
-                      </ItemDescription>
-                    </ItemContent>
-                  </>
-                )}
-              </Item>
-            </Fragment>
-          ))}
-        </ItemSection>
+        <Suspense fallback={null}>
+          <EntitiesCard view={view} isBusy={isBusy} onAction={onAction} />
+        </Suspense>
       );
   }
 }
@@ -172,7 +117,7 @@ function HomeCard({
 function RoomsSection({
   view,
   hass,
-  busy,
+  isBusy,
   onAction,
 }: { view: Extract<HomeCardView, { type: "rooms" }>; hass: HassLike } & Omit<
   ActionProps,
@@ -196,7 +141,7 @@ function RoomsSection({
         rooms={rooms}
         today={today}
         language={hass.language}
-        busy={busy}
+        isBusy={isBusy}
         onAction={onAction}
       />
     </Section>

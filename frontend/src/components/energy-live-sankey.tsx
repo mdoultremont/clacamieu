@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { EnergyLiveView, LiveFlowBranch } from "../energy-live-view";
-import { locale, messages } from "../i18n";
+import { messages, numberFormatter } from "../i18n";
 import { Tray } from "./tray";
 
 const roomColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)"];
@@ -19,9 +19,12 @@ function fit(text: string, width: number, fontSize: number) {
 export function EnergyLiveSankey({
   view,
   language,
+  currency,
 }: {
   view: EnergyLiveView;
   language: string;
+  /** ISO 4217 code of the Home Assistant instance. */
+  currency: string;
 }) {
   const t = messages(language);
   const id = useId().replace(/\W/g, "");
@@ -35,18 +38,19 @@ export function EnergyLiveSankey({
       if (element.clientWidth > 0) setWidth(element.clientWidth);
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [idle]);
   const number = (value: number, digits = 0) =>
-    new Intl.NumberFormat(locale(language), {
-      maximumFractionDigits: digits,
-    }).format(value);
+    numberFormatter(language, { maximumFractionDigits: digits }).format(
+      value,
+    );
   const money = (value: number, digits: number) =>
-    new Intl.NumberFormat(locale(language), {
+    numberFormatter(language, {
       style: "currency",
-      currency: "EUR",
+      currency,
       minimumFractionDigits: Math.min(digits, 2),
       maximumFractionDigits: digits,
     }).format(value);
@@ -76,11 +80,15 @@ export function EnergyLiveSankey({
         `${number(branch.cycle.kwh, 2)} kWh`,
         ...(branch.cycle.cost === null ? [] : [money(branch.cycle.cost, 2)]),
       ].join(" · ");
-    return [...branch.plugs]
+    const plugs = [...branch.plugs]
       .sort((a, b) => b.watts - a.watts)
-      .slice(0, 2)
+      .slice(0, wide ? 2 : 1)
       .map((plug) => `${plug.name} ${watts(plug.watts)}`)
       .join(" · ");
+    const suffix = !wide && branch.plugs.length > 1 ? ` +${branch.plugs.length - 1}` : "";
+    const detail = plugs + suffix;
+    if (!wide && detail.length * 6.82 > cardWidth - 20) return `+${branch.plugs.length}`;
+    return detail;
   };
 
   const wide = width >= 440;
@@ -122,7 +130,7 @@ export function EnergyLiveSankey({
       band: bands[index],
       path: `M ${rootRight} ${from} C ${middle} ${from}, ${middle} ${to}, ${cardX} ${to}`,
       name: fit(label(branch), nameWidth, 12),
-      detail: fit(detail(branch), Math.max(0, cardWidth - 20), 10.5),
+      detail: fit(detail(branch), Math.max(0, cardWidth - 20), 11),
     };
   });
 
@@ -154,14 +162,7 @@ export function EnergyLiveSankey({
           <h2 id={id} className="truncate font-medium">
             {title}
           </h2>
-          <span
-            className="shrink-0 rounded-full border px-2 py-0.5 text-xs tabular-nums"
-            style={{
-              background: "var(--secondary)",
-              borderColor: "var(--border)",
-              color: "var(--muted-foreground)",
-            }}
-          >
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
             {pill}
           </span>
         </div>
@@ -195,15 +196,17 @@ export function EnergyLiveSankey({
                 width={rootWidth}
                 height={rootHeight}
                 rx={12}
-                fill="var(--primary)"
+                data-live-root
+                fill="color-mix(in oklab, var(--foreground) 9%, var(--card))"
+                stroke="color-mix(in oklab, var(--foreground) 24%, transparent)"
+                strokeWidth={1}
               />
               <text
                 x={2 + rootWidth / 2}
                 y={height / 2 - 7}
                 textAnchor="middle"
-                fontSize={wide ? 11 : 10.5}
-                fill="var(--primary-foreground)"
-                opacity={0.75}
+                fontSize={11}
+                fill="var(--muted-foreground)"
               >
                 {t.energyLiveRoot[view.source]}
               </text>
@@ -213,7 +216,7 @@ export function EnergyLiveSankey({
                 textAnchor="middle"
                 fontSize={wide ? 16 : 13.5}
                 fontWeight={600}
-                fill="var(--primary-foreground)"
+                fill="var(--foreground)"
               >
                 {watts(view.totalWatts)}
               </text>
@@ -278,7 +281,7 @@ export function EnergyLiveSankey({
                       <text
                         x={cardX + 11}
                         y={y + 38}
-                        fontSize={10.5}
+                        fontSize={11}
                         fill="var(--muted-foreground)"
                       >
                         {detail}

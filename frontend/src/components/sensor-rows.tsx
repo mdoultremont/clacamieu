@@ -29,11 +29,13 @@ export function SensorRows({
   hass,
   now,
   onMoreInfo,
+  bare,
 }: {
   sensors: SensorRow[];
   hass: HassLike;
   now: Date;
   onMoreInfo: (entityId: string) => void;
+  bare?: boolean;
 }) {
   const t = messages(hass.language);
   const changes = useLastChanges(
@@ -53,6 +55,7 @@ export function SensorRows({
   };
   return (
     <EntityRows
+      bare={bare}
       onMoreInfo={onMoreInfo}
       rows={sensors.map((sensor) => {
         const deviceClass = sensor.deviceClass as SensorClass;

@@ -196,9 +196,9 @@ describe("room views", () => {
       entity_id: "sensor.room_thermal_perception",
       device_id: "device_a",
     };
-    expect(buildRoomView(hass, config, "room_a")).toMatchObject({
+    expect(buildRoomView({ ...hass }, config, "room_a")).toMatchObject({
       comfort: "Légèrement inconfortable",
-      outdoor: "8,2°C",
+      outdoor: "8,2°",
     });
   });
   it("excludes hidden and category entities and honors entity areas over device areas", () => {

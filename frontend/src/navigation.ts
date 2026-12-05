@@ -105,7 +105,27 @@ export function keepOriginThroughDialog() {
   window.addEventListener("popstate", restore);
 }
 
-export function navigate(path: string, { replace = false } = {}) {
+/** Takes over a navigation and returns true, or lets it through with false. */
+type NavigationGuard = (proceed: () => void) => boolean;
+let guard: NavigationGuard | null = null;
+
+/**
+ * Lets a screen with unsaved work hold back navigation inside Maison until
+ * the user confirms. Returns the function that removes the guard.
+ */
+export function guardNavigation(next: NavigationGuard): () => void {
+  guard = next;
+  return () => {
+    if (guard === next) guard = null;
+  };
+}
+
+export function navigate(path: string, options: { replace?: boolean } = {}) {
+  if (guard?.(() => go(path, options))) return;
+  go(path, options);
+}
+
+function go(path: string, { replace = false }: { replace?: boolean }) {
   // A replaced entry keeps its origin so Back still returns there.
   const clacamieuFrom = replace ? previousPath() : location.pathname;
   history[replace ? "replaceState" : "pushState"](

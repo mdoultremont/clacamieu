@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { DashboardConfig, HassLike } from "./types";
@@ -32,7 +32,7 @@ const initial: DashboardConfig = {
 };
 async function mount(admin = true, readFails = false) {
   let config = structuredClone(initial);
-  let reject = false;
+  let reject: boolean | "conflict" = false;
   const hass: HassLike = {
     states: {},
     entities: {},
@@ -46,12 +46,20 @@ async function mount(admin = true, readFails = false) {
     callService: vi.fn(),
     callWS: vi.fn().mockImplementation(async (message) => {
       if (message.type === "clacamieu/dashboard/config") {
-        if (readFails) throw new Error("Dashboard not set up");
+        if (readFails) {
+          readFails = false;
+          throw new Error("Dashboard not set up");
+        }
         return structuredClone(config);
       }
       if (message.type === "clacamieu/dashboard/config/update") {
+        if (reject === "conflict") throw { code: "conflict" };
         if (reject) throw new Error("failed");
-        config = { home_cards: message.home_cards, rooms: message.rooms };
+        config = {
+          home_cards: message.home_cards,
+          rooms: message.rooms,
+          revision: message.expected_revision + 1,
+        };
         return structuredClone(config);
       }
       return { value: {} };
@@ -98,8 +106,12 @@ async function mount(admin = true, readFails = false) {
     click,
     clickAndGoBack,
     button,
-    failSave: (value: boolean) => {
+    failSave: (value: boolean | "conflict") => {
       reject = value;
+    },
+    /** Another device saves settings behind this panel's back. */
+    saveElsewhere: (next: DashboardConfig) => {
+      config = structuredClone(next);
     },
   };
 }
@@ -132,6 +144,7 @@ describe("configuration flow", () => {
       [
         {
           type: "clacamieu/dashboard/config/update",
+          expected_revision: 0,
           home_cards: [
             initial.home_cards![0],
             initial.home_cards![1],
@@ -186,7 +199,83 @@ describe("configuration flow", () => {
     expect(shadow.querySelector("h1")?.textContent).toBe("Home");
     expect(shadow.textContent).not.toContain("Edit");
     await click("More");
-    expect(shadow.textContent).not.toContain("Configure Maison");
+    await click("Configure Maison");
+    expect(shadow.querySelector("nav")).toBeTruthy();
+    expect(shadow.querySelector('[role="alert"]')?.textContent).toContain("could not be loaded");
+    await click("Try again");
+    expect(shadow.textContent).toContain("Done");
+  });
+  it("keeps the draft open and explains revision conflicts", async () => {
+    const { click, shadow, failSave } = await mount();
+    await click("More");
+    await click("Configure Maison");
+    failSave("conflict");
+    await click("Done");
+    expect(shadow.querySelector(".action-toast")?.textContent).toContain(
+      "changed on another device",
+    );
+    expect(location.pathname).toBe("/clacamieu/configuration");
+    await act(async () =>
+      shadow
+        .querySelector<HTMLButtonElement>('.action-toast [aria-label="Close"]')!
+        .click(),
+    );
+    expect(shadow.querySelector(".action-toast")).toBeNull();
+  });
+  it("reloads the latest settings into Configuration after a conflict", async () => {
+    const { click, clickAndGoBack, shadow, failSave, saveElsewhere, hass } =
+      await mount();
+    await click("More");
+    await click("Configure Maison");
+    saveElsewhere({
+      revision: 4,
+      home_cards: [{ id: "r", type: "rooms" }],
+      rooms: [{ area_id: "example" }],
+    });
+    failSave("conflict");
+    vi.useFakeTimers();
+    await click("Done");
+    // The draft still shows the cards it was opened with.
+    const plugPower = () =>
+      shadow.querySelector('[aria-label="Show Plug power"]');
+    expect(plugPower()).not.toBeNull();
+    // The toast that asks for a reload waits for an answer.
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    vi.useRealTimers();
+    expect(shadow.querySelector(".action-toast")?.textContent).toContain(
+      "Reload latest",
+    );
+    failSave(false);
+    await click("Reload latest");
+    expect(shadow.querySelector(".action-toast")).toBeNull();
+    expect(location.pathname).toBe("/clacamieu/configuration");
+    expect(plugPower()).toBeNull();
+    await clickAndGoBack("Done");
+    const updates = vi
+      .mocked(hass.callWS)
+      .mock.calls.map(([message]) => message)
+      .filter((message) => message.type.endsWith("/update"));
+    expect(updates.at(-1)).toMatchObject({ expected_revision: 4 });
+  });
+  it("reads the settings again when the page comes back, except in Configuration", async () => {
+    const { click, hass } = await mount();
+    const reads = () =>
+      vi
+        .mocked(hass.callWS)
+        .mock.calls.filter(
+          ([message]) => message.type === "clacamieu/dashboard/config",
+        ).length;
+    const comeBack = () =>
+      act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    expect(reads()).toBe(1);
+    await comeBack();
+    expect(reads()).toBe(2);
+    await click("More");
+    await click("Configure Maison");
+    await comeBack();
+    expect(reads()).toBe(2);
   });
   it("discards draft changes, then saves the complete configuration exactly once", async () => {
     const { shadow, click, clickAndGoBack, hass } = await mount();
@@ -199,7 +288,10 @@ describe("configuration flow", () => {
         shadow.querySelector('[aria-label="Show Plug power"]') as HTMLButtonElement
       ).click();
     });
-    await clickAndGoBack("Cancel");
+    await click("Cancel");
+    await click("Keep editing");
+    await click("Cancel");
+    await clickAndGoBack("Discard changes");
     expect(location.pathname).toBe("/clacamieu/plus");
     expect(
       vi
@@ -222,6 +314,7 @@ describe("configuration flow", () => {
       [
         {
           type: "clacamieu/dashboard/config/update",
+          expected_revision: 0,
           home_cards: [
             { id: "s", type: "power", hidden: true },
             initial.home_cards![1],
@@ -297,10 +390,18 @@ describe("configuration flow", () => {
       [
         {
           type: "clacamieu/dashboard/config/update",
+          expected_revision: 0,
           home_cards: null,
           rooms: null,
         },
       ],
     ]);
   });
+});
+
+beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
+  await import("./components/configuration");
 });

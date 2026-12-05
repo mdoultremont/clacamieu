@@ -1,5 +1,6 @@
 import {
   Camera,
+  ChevronDown,
   ChevronRight,
   DoorClosed,
   Droplets,
@@ -7,10 +8,14 @@ import {
   Shield,
   Siren,
   SlidersHorizontal,
+  TriangleAlert,
 } from "lucide-react";
 import {
-  useEffect,
+  lazy,
+  Suspense,
   useId,
+  useMemo,
+  useRef,
   useState,
   type ComponentType,
   type MouseEvent,
@@ -22,16 +27,13 @@ import {
   type ActivityTone,
 } from "../activity-view";
 import { navigate } from "../navigation";
-import { Tray } from "./tray";
+import { Tray, trayLine } from "./tray";
 import { messages, type Messages } from "../i18n";
 import { useActivity } from "../use-activity";
-import type {
-  SecuritySensorGroup,
-  SecurityView,
-} from "../security-view";
+import { useCameraSnapshot } from "../use-camera-snapshot";
+import type { SecuritySensorGroup, SecurityView } from "../security-view";
 import type { HassLike } from "../types";
 import { AlarmModes } from "./alarm-modes";
-import { SecurityCustomization } from "./security-customization";
 import { SensorRows } from "./sensor-rows";
 import { Button } from "./ui/button";
 import { ItemSection } from "./item-section";
@@ -43,6 +45,13 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "./ui/item";
+
+// The drawer loads when an admin first opens the editor.
+const SecurityCustomization = lazy(() =>
+  import("./security-customization").then((module) => ({
+    default: module.SecurityCustomization,
+  })),
+);
 
 export function Security({
   view,
@@ -60,6 +69,17 @@ export function Security({
 }) {
   const t = messages(hass.language);
   const [customizing, setCustomizing] = useState(false);
+  // Stays mounted after the first open, so the drawer can animate closed.
+  const [customizationOpened, setCustomizationOpened] = useState(false);
+  const groups = sensorGroups(t);
+  // What is open, leaking or detecting right now, lifted out of its group.
+  const attention = groups.flatMap(({ key }) =>
+    view[key].sensors.filter((sensor) => sensor.active),
+  );
+  // Unavailable sensors of every group fold into one line, and leave theirs.
+  const unavailable = groups.flatMap(({ key }) =>
+    view[key].sensors.filter((sensor) => !sensor.available),
+  );
   return (
     <>
       <header className="flex items-center justify-between gap-2">
@@ -71,7 +91,10 @@ export function Security({
             className="-my-2 size-11 shrink-0 text-muted-foreground"
             aria-label={t.customizeSecurity}
             title={t.customizeSecurity}
-            onClick={() => setCustomizing(true)}
+            onClick={() => {
+              setCustomizationOpened(true);
+              setCustomizing(true);
+            }}
           >
             <SlidersHorizontal />
           </Button>
@@ -79,6 +102,49 @@ export function Security({
       </header>
       {view.alarm && (
         <Alarm key={view.alarm.id} alarm={view.alarm} hass={hass} />
+      )}
+      {(attention.length > 0 || unavailable.length > 0) && (
+        <section
+          aria-label={t.securityAttention}
+          data-attention
+          className="space-y-2"
+        >
+          <h2 className="flex items-center gap-1.5 px-1 text-xs font-medium text-air-poor">
+            <TriangleAlert className="size-3.5" />
+            {t.securityAttention}
+          </h2>
+          {attention.length > 0 && (
+            <SensorRows
+              sensors={attention}
+              hass={hass}
+              now={now}
+              onMoreInfo={onMoreInfo}
+            />
+          )}
+          {unavailable.length > 0 && (
+            <Tray>
+              <details className="group">
+                <summary
+                  className={cn(
+                    trayLine,
+                    "min-h-11 cursor-pointer list-none justify-between [&::-webkit-details-marker]:hidden",
+                  )}
+                >
+                  {t.securityUnavailable(unavailable.length)}
+                  <ChevronRight className="size-4 shrink-0 group-open:hidden" />
+                  <ChevronDown className="hidden size-4 shrink-0 group-open:block" />
+                </summary>
+                <SensorRows
+                  bare
+                  sensors={unavailable}
+                  hass={hass}
+                  now={now}
+                  onMoreInfo={onMoreInfo}
+                />
+              </details>
+            </Tray>
+          )}
+        </section>
       )}
       {view.cameras.length > 0 && (
         <section aria-label={t.cameras} className="space-y-2">
@@ -98,12 +164,17 @@ export function Security({
           </div>
         </section>
       )}
-      {sensorGroups(t).map(({ key, title, icon }) =>
+      {groups.map(({ key, title, icon }) =>
         key !== "detectors" || view.detectors.sensors.length > 0 ? (
           <SensorGroup
             key={key}
             title={title}
-            group={view[key]}
+            group={{
+              ...view[key],
+              sensors: view[key].sensors.filter(
+                (sensor) => !sensor.active && sensor.available,
+              ),
+            }}
             icon={icon}
             hass={hass}
             now={now}
@@ -112,14 +183,16 @@ export function Security({
         ) : null,
       )}
       <Activity hass={hass} onMoreInfo={onMoreInfo} />
-      {onCustomize && (
-        <SecurityCustomization
-          view={view}
-          language={hass.language}
-          open={customizing}
-          onOpenChange={setCustomizing}
-          onSave={onCustomize}
-        />
+      {onCustomize && customizationOpened && (
+        <Suspense fallback={null}>
+          <SecurityCustomization
+            view={view}
+            language={hass.language}
+            open={customizing}
+            onOpenChange={setCustomizing}
+            onSave={onCustomize}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -170,58 +243,47 @@ function CameraStill({
   hass: HassLike;
   onOpen: () => void;
 }) {
-  const [refresh, setRefresh] = useState(() => Date.now());
-  const [loaded, setLoaded] = useState(false);
-  const [failedSource, setFailedSource] = useState<string | null>(null);
-  useEffect(() => {
-    let timer: number | undefined;
-    const schedule = (refreshNow: boolean) => {
-      window.clearInterval(timer);
-      if (document.visibilityState === "hidden") return;
-      if (refreshNow) setRefresh(Date.now());
-      timer = window.setInterval(() => setRefresh(Date.now()), 10_000);
-    };
-    const updateVisibility = () => schedule(true);
-    schedule(false);
-    document.addEventListener("visibilitychange", updateVisibility);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", updateVisibility);
-    };
-  }, []);
-  const source = camera.picture
-    ? (hass.hassUrl?.(camera.picture) ?? camera.picture)
-    : null;
-  const image = source
-    ? `${source}${source.includes("?") ? "&" : "?"}_clacamieu=${refresh}`
-    : null;
+  const button = useRef<HTMLButtonElement>(null);
+  const { src, loaded, unavailable, onLoad, onError } = useCameraSnapshot(
+    camera.picture,
+    button,
+    (path) => hass.hassUrl?.(path) ?? path,
+  );
   return (
-    <Tray info={<span className="truncate">{camera.name}</span>}>
+    <Tray
+      info={!unavailable && <span className="truncate">{camera.name}</span>}
+    >
       <button
         type="button"
+        ref={button}
         aria-label={camera.name}
-        className="tray-card relative flex aspect-video items-center justify-center overflow-hidden text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         onClick={onOpen}
+        className={`tray-card relative flex items-center overflow-hidden outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${unavailable ? "min-h-12 gap-3 px-4 py-2 text-left" : "aspect-video justify-center text-muted-foreground"}`}
       >
-        {image && failedSource !== image && (
+        {src && (
           <img
-            src={image}
+            src={src}
             alt=""
             className={`absolute inset-0 h-full w-full object-cover ${loaded ? "" : "opacity-0"}`}
-            onLoad={() => setLoaded(true)}
-            onError={() => {
-              setLoaded(false);
-              setFailedSource(image);
-            }}
+            onLoad={onLoad}
+            onError={onError}
           />
         )}
-        {(!loaded || !image || failedSource === image) && (
-          <span className="flex flex-col items-center gap-1 px-2 text-center text-xs">
-            <Camera className="size-5" />
-            {image && failedSource !== image
-              ? messages(hass.language).cameraLoading
-              : messages(hass.language).unavailable}
-          </span>
+        {unavailable ? (
+          <>
+            <Camera className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">{camera.name}</span>
+            <span className="text-xs text-muted-foreground">
+              {messages(hass.language).unavailable}
+            </span>
+          </>
+        ) : (
+          !loaded && (
+            <span className="flex flex-col items-center gap-1 px-2 text-center text-xs">
+              <Camera className="size-5" />
+              {messages(hass.language).cameraLoading}
+            </span>
+          )
         )}
       </button>
     </Tray>
@@ -251,7 +313,12 @@ function SensorGroup({
           <Icon className="size-3.5" />
           {title}
         </h2>
-        <p className={cn("text-right", group.alert && "font-medium text-air-poor")}>
+        <p
+          className={cn(
+            "text-right",
+            group.alert && "font-medium text-air-poor",
+          )}
+        >
           {group.summary}
         </p>
       </div>
@@ -283,12 +350,20 @@ function Activity({
   onMoreInfo: (entityId: string) => void;
 }) {
   const t = messages(hass.language);
-  const entries = useActivity(hass);
+  const { entries, error, retry } = useActivity(hass);
   const logbook = `/logbook?entity_id=${activityEntityIds(hass).join(",")}`;
   const id = useId();
   const [expanded, setExpanded] = useState(false);
-  if (entries === null) return null;
-  const all = buildActivity(hass, entries, new Date());
+  const all = useMemo(
+    () => (entries ? buildActivity(hass, entries, new Date()) : []),
+    [hass, entries],
+  );
+  if (entries === null) return error ? (
+    <section className="flex items-center justify-between gap-3">
+      <p role="status">{t.activityLoadError}</p>
+      <Button variant="outline" className="min-h-11" onClick={retry}>{t.retry}</Button>
+    </section>
+  ) : null;
   const total = all.reduce((count, day) => count + day.events.length, 0);
   // Show the newest events first, and the rest on demand.
   let budget = expanded ? total : collapsedEvents;
@@ -357,7 +432,8 @@ function Activity({
                         <span
                           className={cn(
                             "block text-xs",
-                            event.tone === "alert" && "font-medium text-air-poor",
+                            event.tone === "alert" &&
+                              "font-medium text-air-poor",
                           )}
                         >
                           {event.state}

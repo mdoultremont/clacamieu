@@ -51,7 +51,11 @@ export interface HassLike {
   language: string;
   themes?: { darkMode?: boolean };
   hassUrl?(path: string): string;
-  config?: { time_zone?: string };
+  config?: {
+    time_zone?: string;
+    currency?: string;
+    unit_system?: { temperature?: string };
+  };
   formatEntityState?: (state: HassEntity, value?: string) => string;
   callService(
     domain: string,
@@ -192,6 +196,7 @@ export interface FloorplanConfig {
 }
 
 export interface DashboardConfig {
+  revision?: number;
   home_cards: HomeCard[] | null;
   rooms: RoomConfig[] | null;
   security?: SecurityConfig | null;

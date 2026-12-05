@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import "./panel";
 import type { ClacamieuPanel } from "./panel";
 import type { HassLike } from "./types";
@@ -96,23 +96,35 @@ describe("Plus climate pages", () => {
       panel.route = { prefix: "/clacamieu", path: "/plus/confort" };
     });
     expect(panel.shadowRoot!.textContent).toContain(
-      "Indoor average · 20°C · 80 %",
+      "Indoor average · 20.0° · 80 %",
     );
     expect(
       panel.shadowRoot!.querySelector('a[href="/clacamieu/pieces/room"]')
         ?.textContent,
-    ).toContain("High CO₂");
-    await click(panel, "CO₂");
+    ).toContain("High CO2");
+    await click(panel, "CO2");
     expect(
       panel.shadowRoot!.querySelector('[data-slot="comfort-headline"]')
         ?.textContent,
     ).toBe("1,500 ppm");
+    // No room measures a dew point: one message stands in for the cards.
+    await click(panel, "Dew point");
+    expect(
+      panel.shadowRoot!.querySelector("[data-comfort-empty]")?.textContent,
+    ).toBe(
+      "No room measures the dew point" +
+        "Rooms appear here once a sensor reports it.",
+    );
+    expect(
+      panel.shadowRoot!.querySelector('a[href="/clacamieu/pieces/room"]'),
+    ).toBeNull();
     expect(
       panel.shadowRoot!.querySelector('nav button[aria-current="page"]')
         ?.textContent,
     ).toBe("More");
     await act(async () => {
       panel.hass = { ...hass, states: {} };
+      await new Promise(requestAnimationFrame);
       panel.route = { prefix: "/clacamieu", path: "/plus" };
     });
     expect(
@@ -152,6 +164,7 @@ describe("Plus climate pages", () => {
         ],
       });
       panel.hass = { ...hass };
+      await new Promise(requestAnimationFrame);
     });
     expect(panel.shadowRoot!.textContent).toContain("Sunny");
     expect(subscribeMessage).toHaveBeenCalledTimes(1);
@@ -250,4 +263,12 @@ describe("Plus climate pages", () => {
     expect(subscribeMessage).toHaveBeenCalledTimes(1);
     expect(unsupported.shadowRoot!.textContent).not.toContain("5-day forecast");
   });
+});
+
+beforeAll(async () => {
+  await import("./components/more");
+  await import("./components/room");
+  await import("./components/security");
+  await import("./components/comfort");
+  await import("./components/garden");
 });

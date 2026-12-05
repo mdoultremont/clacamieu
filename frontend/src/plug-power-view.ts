@@ -1,4 +1,4 @@
-import { locale } from "./i18n";
+import { numberFormatter } from "./i18n";
 import type { PlugReading } from "./types";
 
 /** Plugs drawing less than this are idle. */
@@ -31,7 +31,7 @@ export interface PlugPowerView {
 }
 
 function format(value: number, digits: number, language: string) {
-  return new Intl.NumberFormat(locale(language), {
+  return numberFormatter(language, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(value);

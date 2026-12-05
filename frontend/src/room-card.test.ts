@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitFooterItems } from "./components/room-card";
+import { fitFooterItems, fitMarkDetail } from "./components/room-card";
 import {
   buildRoomCards,
   buildLargeCardFooter,
@@ -72,10 +72,41 @@ describe("room footer", () => {
       ),
     ).toEqual(["humidity:40 %", "co2:1,480 ppm!"]);
   });
+  it("omits a plug reading only when both power and daily energy are zero", () => {
+    const card = room({
+      plugs: [
+        {
+          id: "a",
+          name: "Plug",
+          watts: 0,
+          powerId: "sensor.power",
+          energyId: "sensor.energy",
+        },
+      ],
+    });
+    expect(
+      footer(card, { "sensor.energy": 0 }).some((item) =>
+        item.startsWith("power:"),
+      ),
+    ).toBe(false);
+    expect(footer(card, { "sensor.energy": 1 })).toContain(
+      "power:0 W · 1.0 kWh",
+    );
+  });
   it("shows plug power at low draw and before energy loads", () => {
     expect(
       footer(
-        room({ plugs: [{ id: "a", name: "A", watts: 0, powerId: "sensor.a_power", energyId: "x" }] }),
+        room({
+          plugs: [
+            {
+              id: "a",
+              name: "A",
+              watts: 0,
+              powerId: "sensor.a_power",
+              energyId: "x",
+            },
+          ],
+        }),
       ),
     ).toEqual(["power:0 W"]);
   });
@@ -318,5 +349,35 @@ describe("large card footer", () => {
     expect(
       buildLargeCardFooter(room({ hasLights: true, temperature: "20.0" }), null, "en"),
     ).toEqual([]);
+  });
+});
+
+describe("device marks beside the readings", () => {
+  // A Home tile on a phone: a CO₂ alert of 82 px and marks of 75, 51 or 39 px.
+  const marks = [75, 51, 39];
+  it("keeps the full marks when the first reading fits beside them", () => {
+    expect(fitMarkDetail([false], [50], 140, marks)).toBe("full");
+  });
+  it("drops the battery level before it cuts the CO₂ reading", () => {
+    expect(fitMarkDetail([true], [82], 140, marks)).toBe("count");
+  });
+  it("falls back to icons on a narrower tile, and to the narrowest form", () => {
+    expect(fitMarkDetail([true], [82], 125, marks)).toBe("icons");
+    expect(fitMarkDetail([true], [82], 60, marks)).toBe("bare");
+  });
+  it("drops a critical battery level before it cuts the CO₂ reading", () => {
+    // Living on a 390 px phone: 80 px of CO₂, a 12 px gap, a 153 px line.
+    const forms = [80, 70, 66, 38];
+    expect(fitMarkDetail([true], [80], 153, forms, 12)).toBe("bare");
+    expect(fitMarkDetail([true], [80], 158, forms, 12)).toBe("icons");
+  });
+  it("counts the gap only beside marks", () => {
+    expect(fitMarkDetail([true], [80], 80, [0, 0, 0, 0], 12)).toBe("full");
+  });
+  it("makes room for the alert, not for the reading before it", () => {
+    expect(fitMarkDetail([false, true], [30, 82], 140, marks)).toBe("count");
+  });
+  it("leaves the marks alone without readings", () => {
+    expect(fitMarkDetail([], [], 20, marks)).toBe("full");
   });
 });

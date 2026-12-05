@@ -1,7 +1,10 @@
 import { createRoot, type Root } from "react-dom/client";
+import stylesheet from "./index.css?url";
 import css from "./index.css?inline";
 import { App } from "./app";
+import { ErrorBoundary } from "./components/error-boundary";
 import { PortalContainerContext } from "./portal-container";
+import { browserLanguage, loadLocale } from "./i18n";
 import { installStyles } from "./shadow-styles";
 import { createStore } from "./store";
 import type { PanelRoute } from "./navigation";
@@ -24,20 +27,31 @@ export class ClacamieuPanel extends HTMLElement {
   });
   private root?: Root;
   private media?: MediaQueryList;
+  private dark?: boolean;
   private updateTheme = () => {
     const dark = this.hass?.themes?.darkMode ?? this.media?.matches ?? false;
+    if (!this.shadowRoot || dark === this.dark) return;
+    this.dark = dark;
     this.dataset.theme = dark ? "dark" : "light";
     this.shadowRoot
       ?.querySelectorAll("#root, #portal-container")
       .forEach((element) => element.classList.toggle("dark", dark));
   };
 
+  private frame?: number;
+  private latestHass: HassLike | null = null;
   get hass() {
-    return this.store.get().hass;
+    return this.latestHass;
   }
   set hass(hass: HassLike | null) {
-    this.store.set({ ...this.store.get(), hass });
-    this.updateTheme();
+    this.latestHass = hass;
+    const publish = () => {
+      this.frame = undefined;
+      this.store.set({ ...this.store.get(), hass: this.latestHass });
+      this.updateTheme();
+    };
+    if (!this.store.get().hass || !window.requestAnimationFrame) publish();
+    else this.frame ??= window.requestAnimationFrame(publish);
   }
   get narrow() {
     return this.store.get().narrow;
@@ -68,7 +82,20 @@ export class ClacamieuPanel extends HTMLElement {
     let portalContainer =
       shadow.querySelector<HTMLElement>("#portal-container");
     if (!container || !portalContainer) {
-      installStyles(shadow, css);
+      if (import.meta.env.DEV) installStyles(shadow, css);
+      else {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = stylesheet;
+        shadow.append(link);
+        if (!document.getElementById("clacamieu-global")) {
+          const globals = document.createElement("link");
+          globals.id = "clacamieu-global";
+          globals.rel = "stylesheet";
+          globals.href = stylesheet + ".globals.css";
+          document.head.append(globals);
+        }
+      }
       container = document.createElement("div");
       container.id = "root";
       shadow.append(container);
@@ -80,7 +107,11 @@ export class ClacamieuPanel extends HTMLElement {
     this.root = createRoot(container);
     this.root.render(
       <PortalContainerContext value={portalContainer}>
-        <App store={this.store} host={this} />
+        <ErrorBoundary
+          language={() => this.hass?.language ?? browserLanguage()}
+        >
+          <App store={this.store} host={this} />
+        </ErrorBoundary>
       </PortalContainerContext>,
     );
   }
@@ -88,8 +119,18 @@ export class ClacamieuPanel extends HTMLElement {
     this.media?.removeEventListener("change", this.updateTheme);
     this.root?.unmount();
     this.root = undefined;
+    if (this.frame !== undefined) {
+      window.cancelAnimationFrame(this.frame);
+      this.frame = undefined;
+      // The cancelled tick still reaches the store, for the next mount.
+      this.store.set({ ...this.store.get(), hass: this.latestHass });
+    }
   }
 }
+
+// Home Assistant sets the page language, so the strings download alongside
+// the panel instead of after its first render.
+void loadLocale(browserLanguage()).catch(() => {});
 
 if (!customElements.get("clacamieu-panel"))
   customElements.define("clacamieu-panel", ClacamieuPanel);

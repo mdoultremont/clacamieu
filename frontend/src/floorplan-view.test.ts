@@ -286,9 +286,9 @@ describe("geometry", () => {
   });
   it("frames the drawing with room for walls, plinth, and furniture", () => {
     expect(isoFrame(floorBounds(floor([room("a", 0, 0, 7, 3)]), 0))).toEqual({
-      x: -148.5,
+      x: -118.5,
       y: -80,
-      width: 431,
+      width: 371,
       height: 304,
     });
   });

@@ -7,12 +7,12 @@ import { RoomLargeCard } from "./room-large-card";
 export function Rooms({
   rooms,
   hass,
-  busy,
+  isBusy,
   onAction,
 }: {
   rooms: RoomCard[];
   hass: HassLike;
-  busy: boolean;
+  isBusy: (entityId: string) => boolean;
   onAction: (action: ServiceAction) => unknown;
 }) {
   const t = messages(hass.language);
@@ -34,7 +34,7 @@ export function Rooms({
                   room={room}
                   today={today}
                   language={hass.language}
-                  busy={busy}
+                  isBusy={isBusy}
                   onAction={onAction}
                 />
               ))}
@@ -51,7 +51,7 @@ export function Rooms({
                 rooms={small}
                 today={today}
                 language={hass.language}
-                busy={busy}
+                isBusy={isBusy}
                 onAction={onAction}
               />
             </section>

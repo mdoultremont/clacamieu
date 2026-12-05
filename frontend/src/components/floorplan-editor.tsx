@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -26,6 +27,17 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "cn";
+import { guardNavigation } from "../navigation";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
 import {
   buildFloorplanView,
   clampCoordinate,
@@ -148,6 +160,26 @@ export function FloorplanEditor({
   const [saveState, setSaveState] = useState<"ready" | "saving" | "error">(
     "ready",
   );
+  // What to do once the user agrees to lose the draft, while the question is open.
+  const [leave, setLeave] = useState<(() => void) | null>(null);
+  // Compared by content, so a move that is put back does not count.
+  const dirty = useRef(false);
+  dirty.current = JSON.stringify(draft) !== JSON.stringify(initial);
+  useEffect(() => {
+    const removeGuard = guardNavigation((proceed) => {
+      if (!dirty.current) return false;
+      setLeave(() => proceed);
+      return true;
+    });
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirty.current) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      removeGuard();
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, []);
   const floor =
     draft.floors.find((entry) => entry.id === floorId) ?? draft.floors[0];
   const view = buildFloorplanView(hass, config, controllers, draft).floors.find(
@@ -399,7 +431,7 @@ export function FloorplanEditor({
           variant="ghost"
           className="min-h-11 min-w-11 px-2"
           disabled={saveState === "saving"}
-          onClick={onCancel}
+          onClick={() => (dirty.current ? setLeave(() => onCancel) : onCancel())}
         >
           {t.cancel}
         </Button>
@@ -418,6 +450,37 @@ export function FloorplanEditor({
           {t.floorplanSave}
         </Button>
       </header>
+      <AlertDialog
+        open={leave !== null}
+        onOpenChange={(open) => {
+          if (!open) setLeave(null);
+        }}
+      >
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t.floorplanDiscardTitle}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t.floorplanDiscardDescription}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="group-data-[size=sm]/alert-dialog-content:grid-cols-1">
+            <AlertDialogCancel className="min-h-11">
+              {t.floorplanDiscardKeep}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              className="min-h-11"
+              onClick={() => {
+                // The draft is given up, so the guard must not ask again.
+                dirty.current = false;
+                leave?.();
+              }}
+            >
+              {t.floorplanDiscardConfirm}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {saveState === "error" && (
         <p className="error" role="alert">
           {t.saveError}
