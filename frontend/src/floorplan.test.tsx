@@ -1110,7 +1110,7 @@ describe("the editor", () => {
     expect(field<HTMLSelectElement>("Home Assistant area").value).toBe(
       "living",
     );
-    expect(field("Width (m)").closest("[data-vaul-no-drag]")).not.toBeNull();
+    expect(field("Width (m)").closest("[data-base-ui-swipe-ignore]")).not.toBeNull();
     await click(sheetButton("Done"));
     expect(sheet()).toBeNull();
     expect(roomButton("room-1").getAttribute("aria-pressed")).toBe("true");
@@ -1756,11 +1756,11 @@ describe("the editor", () => {
     expect(sheetTitle()).toBe("Add door or window");
     expect(
       [...sheet()!.querySelectorAll('[data-slot="segmented-item"]')].map(
-        (element) => [element.textContent, element.getAttribute("data-state")],
+        (element) => [element.textContent, element.getAttribute("aria-pressed")],
       ),
     ).toEqual([
-      ["Door", "on"],
-      ["Window", "off"],
+      ["Door", "true"],
+      ["Window", "false"],
     ]);
     await click(sheetButton("Add"));
     expect(sheet()).toBeNull();

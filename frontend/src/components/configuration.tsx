@@ -318,13 +318,15 @@ export function Configuration({
             />
           </ItemSection>
           <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                variant="ghost"
-                className="min-h-11 self-start text-destructive"
-              >
-                {t.resetAutomatic}
-              </Button>
+            <AlertDialogTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  className="min-h-11 self-start text-destructive"
+                />
+              }
+            >
+              {t.resetAutomatic}
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
@@ -351,8 +353,6 @@ export function Configuration({
         onOpenChange={(open) => {
           if (!open) setSelection(null);
         }}
-        shouldScaleBackground={false}
-        noBodyStyles
       >
         <DrawerContent className="config-drawer">
           <DrawerHeader>
@@ -457,8 +457,8 @@ export function Configuration({
             )}
           </DrawerBody>
           <DrawerFooter>
-            <DrawerClose asChild>
-              <Button variant="outline">{t.close}</Button>
+            <DrawerClose render={<Button variant="outline" />}>
+              {t.close}
             </DrawerClose>
           </DrawerFooter>
         </DrawerContent>

@@ -124,6 +124,10 @@ describe("RoomCard heating chip and drawer", () => {
     await act(async () => chip!.click());
 
     expect(portal.textContent).toContain("Pièce à 18,4° · Vanne à 17°");
+    const close = portal.querySelector(
+      'button[aria-label="Fermer"]',
+    ) as HTMLButtonElement | null;
+    expect(close).not.toBeNull();
     const raise = portal.querySelector(
       'button[aria-label="Monter la consigne de Thermostat Clara"]',
     ) as HTMLButtonElement | null;

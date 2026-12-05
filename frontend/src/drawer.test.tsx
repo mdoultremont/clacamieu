@@ -1,9 +1,10 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import {
   Drawer,
   DrawerBody,
+  DrawerClose,
   DrawerContent,
   DrawerDescription,
   DrawerTitle,
@@ -54,4 +55,55 @@ it("keeps wheel scrolling inside a drawer rendered in a shadow root", async () =
   const wheel = new WheelEvent("wheel", { ...init, deltaY: 100 });
   row.dispatchEvent(wheel);
   expect(wheel.defaultPrevented).toBe(false);
+});
+
+it("closes on backdrop press and explicit close button inside a shadow root", async () => {
+  host = document.createElement("div");
+  document.body.append(host);
+  const shadow = host.attachShadow({ mode: "open" });
+  const container = document.createElement("div");
+  const portal = document.createElement("div");
+  shadow.append(container, portal);
+  root = createRoot(container);
+
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <PortalContainerContext value={portal}>
+        <button type="button" onClick={() => setOpen(true)}>
+          Reopen
+        </button>
+        <Drawer open={open} onOpenChange={setOpen}>
+          <DrawerContent>
+            <DrawerTitle>Title</DrawerTitle>
+            <DrawerDescription>Description</DrawerDescription>
+            <DrawerClose aria-label="Close">Close</DrawerClose>
+          </DrawerContent>
+        </Drawer>
+      </PortalContainerContext>
+    );
+  }
+
+  await act(async () => root.render(<Harness />));
+  expect(shadow.querySelector('[data-slot="drawer-content"]')).not.toBeNull();
+
+  // Close button dismisses the drawer.
+  await act(async () => {
+    (shadow.querySelector('[aria-label="Close"]') as HTMLButtonElement).click();
+  });
+  expect(shadow.querySelector('[data-slot="drawer-content"]')).toBeNull();
+
+  // Reopen, then dismiss via outside pointerdown on the backdrop.
+  await act(async () => {
+    (shadow.querySelector("button") as HTMLButtonElement).click();
+  });
+  expect(shadow.querySelector('[data-slot="drawer-content"]')).not.toBeNull();
+  const overlay = shadow.querySelector('[data-slot="drawer-overlay"]')!;
+  await act(async () => {
+    const init = { bubbles: true, cancelable: true, composed: true, button: 0 };
+    overlay.dispatchEvent(new PointerEvent("pointerdown", init));
+    overlay.dispatchEvent(new PointerEvent("pointerup", init));
+    overlay.dispatchEvent(new MouseEvent("click", init));
+  });
+  expect(shadow.querySelector('[data-slot="drawer-content"]')).toBeNull();
 });

@@ -1,7 +1,7 @@
+import { useRender } from "@base-ui/react/use-render";
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import { Slot } from "radix-ui";
 
 import { Separator } from "@/components/ui/separator";
 
@@ -56,19 +56,25 @@ function Item({
   variant = "default",
   size = "default",
   asChild = false,
+  render,
+  children,
   ...props
-}: React.ComponentProps<"div"> &
+}: useRender.ComponentProps<"div"> &
   VariantProps<typeof itemVariants> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot.Root : "div";
-  return (
-    <Comp
-      data-slot="item"
-      data-variant={variant}
-      data-size={size}
-      className={cn(itemVariants({ variant, size, className }))}
-      {...props}
-    />
-  );
+  const slottedChild =
+    !render && asChild && React.isValidElement(children) ? children : undefined;
+  return useRender({
+    defaultTagName: "div",
+    render: render ?? slottedChild,
+    props: {
+      "data-slot": "item",
+      "data-variant": variant,
+      "data-size": size,
+      className: cn(itemVariants({ variant, size, className })),
+      ...props,
+      ...(slottedChild ? {} : { children }),
+    },
+  });
 }
 
 const itemMediaVariants = cva(

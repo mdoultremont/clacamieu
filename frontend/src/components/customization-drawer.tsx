@@ -25,12 +25,7 @@ export function CustomizationDrawer({
   children: ReactNode;
 }) {
   return (
-    <Drawer
-      open={open}
-      onOpenChange={onOpenChange}
-      shouldScaleBackground={false}
-      noBodyStyles
-    >
+    <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent className="config-drawer">{open && children}</DrawerContent>
     </Drawer>
   );
@@ -73,7 +68,7 @@ export function CustomizationSheet({
         <DrawerTitle>{title}</DrawerTitle>
         <DrawerDescription>{description}</DrawerDescription>
       </DrawerHeader>
-      <DrawerBody className="space-y-4" data-vaul-no-drag>
+      <DrawerBody className="space-y-4" data-base-ui-swipe-ignore>
         {children}
         {failed && (
           <p className="text-sm text-destructive" role="alert">

@@ -1,18 +1,16 @@
-import drawerCss from "../../../node_modules/vaul/style.css?inline";
-import { usePortalContainer } from "../../portal-container";
+import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
 import * as React from "react";
 import { cn } from "cn";
-import { Drawer as DrawerPrimitive } from "vaul";
+import { usePortalContainer } from "../../portal-container";
 
 function Drawer({
+  swipeDirection = "down",
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  // false turns off vaul's iOS touch lock, which reads the shadow host as the
-  // touch target and would cancel every swipe inside the panel.
   return (
     <DrawerPrimitive.Root
       data-slot="drawer"
-      disablePreventScroll={false}
+      swipeDirection={swipeDirection}
       {...props}
     />
   );
@@ -39,18 +37,23 @@ function DrawerPortal({
 function DrawerClose({
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Close>) {
-  return <DrawerPrimitive.Close data-slot="drawer-close" {...props} />;
+  return (
+    <DrawerPrimitive.Close
+      {...(props.render ? {} : { "data-slot": "drawer-close" })}
+      {...props}
+    />
+  );
 }
 
 function DrawerOverlay({
   className,
   ...props
-}: React.ComponentProps<typeof DrawerPrimitive.Overlay>) {
+}: React.ComponentProps<typeof DrawerPrimitive.Backdrop>) {
   return (
-    <DrawerPrimitive.Overlay
+    <DrawerPrimitive.Backdrop
       data-slot="drawer-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-background/80 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0",
+        "fixed inset-0 z-50 bg-background/80 opacity-[calc(1-var(--drawer-swipe-progress,0))] transition-opacity duration-300 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 data-[swiping]:duration-0",
         className,
       )}
       {...props}
@@ -62,43 +65,39 @@ function DrawerContent({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof DrawerPrimitive.Content>) {
+}: React.ComponentProps<typeof DrawerPrimitive.Popup>) {
   return (
-    <DrawerPortal data-slot="drawer-portal">
-      <style>{drawerCss}</style>
+    <DrawerPortal>
       <DrawerOverlay />
-      <DrawerPrimitive.Content
-        data-slot="drawer-content"
-        className={cn(
-          "group/drawer-content fixed z-50 flex h-auto flex-col bg-background",
-          "data-[vaul-drawer-direction=top]:inset-x-0 data-[vaul-drawer-direction=top]:top-0 data-[vaul-drawer-direction=top]:mb-24 data-[vaul-drawer-direction=top]:max-h-[80dvh] data-[vaul-drawer-direction=top]:rounded-b-lg data-[vaul-drawer-direction=top]:border-b",
-          "data-[vaul-drawer-direction=bottom]:inset-x-0 data-[vaul-drawer-direction=bottom]:bottom-0 data-[vaul-drawer-direction=bottom]:mt-24 data-[vaul-drawer-direction=bottom]:max-h-[80dvh] data-[vaul-drawer-direction=bottom]:rounded-t-lg data-[vaul-drawer-direction=bottom]:border-t",
-          "data-[vaul-drawer-direction=right]:inset-y-0 data-[vaul-drawer-direction=right]:right-0 data-[vaul-drawer-direction=right]:w-3/4 data-[vaul-drawer-direction=right]:border-l data-[vaul-drawer-direction=right]:sm:max-w-sm",
-          "data-[vaul-drawer-direction=left]:inset-y-0 data-[vaul-drawer-direction=left]:left-0 data-[vaul-drawer-direction=left]:w-3/4 data-[vaul-drawer-direction=left]:border-r data-[vaul-drawer-direction=left]:sm:max-w-sm",
-          className,
-        )}
-        {...props}
+      <DrawerPrimitive.Viewport
+        data-slot="drawer-viewport"
+        className="fixed inset-0 z-50 flex items-end justify-center"
       >
-        <div className="mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full bg-muted group-data-[vaul-drawer-direction=bottom]/drawer-content:block" />
-        {children}
-      </DrawerPrimitive.Content>
+        <DrawerPrimitive.Popup
+          data-slot="drawer-content"
+          className={cn(
+            "group/drawer-content relative flex h-auto max-h-[80dvh] w-full flex-col rounded-t-lg border-t bg-background touch-auto",
+            "transform-[translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+            "data-[swiping]:select-none data-[swiping]:duration-0",
+            "data-[starting-style]:translate-y-full data-[ending-style]:translate-y-full",
+            className,
+          )}
+          {...props}
+        >
+          <div className="mx-auto mt-4 h-2 w-[100px] shrink-0 rounded-full bg-muted" />
+          {children}
+        </DrawerPrimitive.Popup>
+      </DrawerPrimitive.Viewport>
     </DrawerPortal>
   );
 }
 
-/**
- * The drawer's scrolling area. Radix's scroll lock checks events on the
- * document, where the shadow root retargets them to the panel host, so it
- * cancels them as outside the drawer; they stop here instead.
- */
 function DrawerBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       {...props}
       data-slot="drawer-body"
       className={cn("config-drawer-body", className)}
-      onWheel={(event) => event.stopPropagation()}
-      onTouchMove={(event) => event.stopPropagation()}
     />
   );
 }
@@ -107,10 +106,7 @@ function DrawerHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="drawer-header"
-      className={cn(
-        "flex flex-col gap-0.5 p-4 group-data-[vaul-drawer-direction=bottom]/drawer-content:text-center group-data-[vaul-drawer-direction=top]/drawer-content:text-center md:gap-1.5 md:text-left",
-        className,
-      )}
+      className={cn("flex flex-col gap-0.5 p-4 text-center md:gap-1.5 md:text-left", className)}
       {...props}
     />
   );

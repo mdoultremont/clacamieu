@@ -278,7 +278,7 @@ describe("security controls", () => {
   it("opens a panel-container dialog and sends a code only after confirmation", async () => {
     const hass = fixture();
     await mount(hass);
-    expect(container.querySelector('[data-state="on"]')?.textContent).toBe(
+    expect(container.querySelector("[data-pressed]")?.textContent).toBe(
       "Disarmed",
     );
     await act(async () => button(container, "Night").click());
@@ -297,7 +297,7 @@ describe("security controls", () => {
       { entity_id: "alarm_control_panel.example" },
     );
     expect(portal.querySelector('[role="alertdialog"]')).toBeNull();
-    expect(container.querySelector('[data-state="on"]')?.textContent).toBe(
+    expect(container.querySelector("[data-pressed]")?.textContent).toBe(
       "Disarmed",
     );
   });

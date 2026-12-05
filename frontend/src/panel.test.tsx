@@ -137,8 +137,8 @@ describe("panel lifecycle and screens", () => {
     expect(
       panel
         .shadowRoot!.querySelector('[aria-label="light.missing"]')
-        ?.hasAttribute("disabled"),
-    ).toBe(true);
+        ?.getAttribute("aria-disabled"),
+    ).toBe("true");
     expect(content.querySelectorAll("h2")).toHaveLength(1);
     await act(async () => {
       (
@@ -411,7 +411,9 @@ describe("panel lifecycle and screens", () => {
       {},
       { entity_id: "switch.plug" },
     );
-    const slider = shadow.querySelector('[role="slider"]') as HTMLElement;
+    const slider = shadow.querySelector(
+      'input[type="range"]',
+    ) as HTMLInputElement;
     expect(slider.getAttribute("aria-label")).toBe("Room A brightness");
     await act(async () => {
       slider.dispatchEvent(
@@ -424,7 +426,7 @@ describe("panel lifecycle and screens", () => {
       { brightness_pct: 51 },
       { entity_id: "light.example" },
     );
-    expect(slider.getAttribute("aria-valuenow")).toBe("51");
+    expect(slider.value).toBe("51");
     expect(shadow.textContent).toContain("Poor air");
     expect(shadow.textContent).toContain("Open a window for ten minutes.");
     let reject!: (error: Error) => void;
@@ -448,8 +450,8 @@ describe("panel lifecycle and screens", () => {
     expect(
       shadow
         .querySelector('[aria-label="Example lamp"]')
-        ?.hasAttribute("disabled"),
-    ).toBe(true);
+        ?.getAttribute("aria-disabled"),
+    ).toBe("true");
     await act(async () => {
       reject(
         Object.assign(new Error("blocked"), {
@@ -467,7 +469,7 @@ describe("panel lifecycle and screens", () => {
     ).toBe("true");
     await act(async () => {
       shadow
-        .querySelector('[role="slider"]')!
+        .querySelector('input[type="range"]')!
         .dispatchEvent(
           new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
         );
@@ -480,7 +482,8 @@ describe("panel lifecycle and screens", () => {
       );
     });
     expect(
-      shadow.querySelector('[role="slider"]')?.getAttribute("aria-valuenow"),
+      (shadow.querySelector('input[type="range"]') as HTMLInputElement | null)
+        ?.value,
     ).toBe("50");
   });
   it("follows Home Assistant dark mode and otherwise tracks the system scheme", async () => {
