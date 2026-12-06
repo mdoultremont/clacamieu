@@ -7,6 +7,7 @@ import {
   RoomMarks,
   type MarkDetail,
 } from "./components/room-card";
+import { RoomLargeCard } from "./components/room-large-card";
 import type { RoomCard } from "./room-card";
 
 (
@@ -140,4 +141,55 @@ it("toggles the room's lights from a 44 px tap area around its icon", async () =
   expect(button.className).toContain("after:-inset-1");
   await act(async () => button.click());
   expect(onAction).toHaveBeenCalledExactlyOnceWith(room.lighting!.toggle);
+});
+
+it("keeps RoomLargeCard tray line on one row and drops trailing readings that do not fit", async () => {
+  const itemWidths = [55, 65, 90, 80];
+  const marksWidths = [80, 70, 60, 38];
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(350);
+  vi.spyOn(window, "getComputedStyle").mockReturnValue({
+    paddingLeft: "10px",
+    paddingRight: "10px",
+    columnGap: "8px",
+  } as CSSStyleDeclaration);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      const index = [...this.parentElement!.children].indexOf(this);
+      const isMark = this.querySelector('[role="img"]') !== null;
+      return {
+        width: isMark ? (marksWidths[index] ?? 0) : (itemWidths[index] ?? 0),
+      } as DOMRect;
+    },
+  );
+  await render(
+    <RoomLargeCard
+      room={{
+        ...room,
+        size: "large",
+        temperature: "19.6",
+        humidity: "55",
+        co2: { value: "1,161", ppm: 1161, level: "fair" },
+        status: { text: "Fair air", level: "fair" },
+        pm25: "4",
+        hasLights: true,
+        lightsOn: 8,
+        plugs: [{ id: "p1", name: "Plug", watts: 0, powerId: "sensor.p", energyId: "sensor.e" }],
+        heaters: [],
+      }}
+      today={{ "sensor.e": 0.02 }}
+      language="en"
+      isBusy={() => false}
+      onAction={vi.fn()}
+    />,
+  );
+  const line = container.querySelector(".tray")!.lastElementChild!;
+  expect(line.className).not.toContain("flex-wrap");
+  const [readings, marks] = line.children;
+  // 55 + 8 + 65 + 8 + 90 = 226 px fits inside 330 - (80 + 8) = 242 px; 8 on (80 px) drops.
+  expect(
+    [...readings.children]
+      .filter((child) => !child.hasAttribute("aria-hidden"))
+      .map((child) => child.textContent),
+  ).toEqual(["55 %", "4 µg/m³", "0 W · 20 Wh"]);
+  expect(marks.textContent).toBe("15 %");
 });

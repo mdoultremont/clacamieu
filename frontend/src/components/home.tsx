@@ -5,7 +5,8 @@ import type { HassLike, HomeView, HomeCardView, ServiceAction } from "../types";
 import { AlarmCard, PowerCard, VacuumCard } from "./home-status";
 import type { SecurityView } from "../security-view";
 import type { homeVacuumSummary } from "../home-vacuum-summary";
-import { RoomGrid, useRoomsEnergyToday } from "./room-grid";
+import { useRoomsEnergyToday } from "./room-grid";
+import { RoomLargeCard } from "./room-large-card";
 import { hasHomeContent } from "../room-card";
 import { cn } from "cn";
 
@@ -137,13 +138,18 @@ function RoomsSection({
       }
       alert={toAirOut > 0}
     >
-      <RoomGrid
-        rooms={rooms}
-        today={today}
-        language={hass.language}
-        isBusy={isBusy}
-        onAction={onAction}
-      />
+      <div className="space-y-2">
+        {rooms.map((room) => (
+          <RoomLargeCard
+            key={room.id}
+            room={room}
+            today={today}
+            language={hass.language}
+            isBusy={isBusy}
+            onAction={onAction}
+          />
+        ))}
+      </div>
     </Section>
   );
 }

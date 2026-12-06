@@ -1,0 +1,1 @@
+import{r as o}from"./use-room-scenes-g3tp2H0t.js";import{b as s,a as c}from"./useControlled-B-M8IZhx.js";function f(e,a){const r=o.useRef(e),t=s(a);c(()=>{r.current!==e&&t(r.current),r.current=e},[e,t])}export{f as u};

@@ -1,11 +1,16 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Home } from "./components/home";
 import { Room } from "./components/room";
 import { RoomCard } from "./components/room-card";
+import { RoomLargeCard } from "./components/room-large-card";
 import { PortalContainerContext } from "./portal-container";
+import { buildHomeView } from "./home-view";
 import { buildRoomCards, buildRoomFooter } from "./room-card";
 import { buildRoomView } from "./room-view";
+import { buildSecurityView } from "./security-view";
+import { homeVacuumSummary } from "./home-vacuum-summary";
 import type { DashboardConfig, HassEntity, HassLike } from "./types";
 
 (
@@ -176,6 +181,93 @@ describe("RoomCard heating chip and drawer", () => {
     const [card] = buildRoomCards(hass, config, new Set());
     expect(card.heaters).toHaveLength(1);
     expect(buildRoomFooter(card, null, "fr")).toEqual([]);
+  });
+
+  it("places the heater chip on the right alongside the room name in RoomCard and under the temperature in RoomLargeCard", async () => {
+    const hass = fixture();
+    const [card] = buildRoomCards(hass, config, new Set());
+
+    container = document.createElement("div");
+    portal = document.createElement("div");
+    document.body.append(container, portal);
+    root = createRoot(container);
+
+    await act(async () =>
+      root.render(
+        <PortalContainerContext value={portal}>
+          <RoomCard
+            room={card}
+            today={null}
+            language="fr"
+            isBusy={() => false}
+            onAction={vi.fn()}
+          />
+          <RoomLargeCard
+            room={card}
+            today={null}
+            language="fr"
+            isBusy={() => false}
+            onAction={vi.fn()}
+          />
+        </PortalContainerContext>,
+      ),
+    );
+
+    const [smallCard, largeCard] = container.querySelectorAll(".tray-card");
+    const smallChip = smallCard.querySelector(
+      'button[aria-label^="Régler le chauffage"]',
+    )!;
+    const smallName = smallCard.querySelector("p")!;
+    expect(smallChip.parentElement).toBe(smallName.parentElement);
+    expect(smallChip.parentElement?.className).toContain("flex-wrap");
+    expect(smallChip.className).toContain("ml-auto");
+
+    const largeChip = largeCard.querySelector(
+      'button[aria-label^="Régler le chauffage"]',
+    )!;
+    const largeTemp = [...largeCard.querySelectorAll("span")].find(
+      (el) => el.textContent === "18,4°",
+    )!;
+    expect(largeChip.parentElement).toBe(largeTemp.parentElement);
+    expect(largeChip.parentElement?.className).toContain("items-end");
+  });
+
+  it("renders Home favorite rooms as full-width cards even when configured as small", async () => {
+    const hass = fixture();
+    const homeConfig: DashboardConfig = {
+      home_cards: [{ id: "rooms", type: "rooms", area_ids: ["clara"] }],
+      rooms: [{ area_id: "clara", size: "small" }],
+    };
+    const view = buildHomeView(hass, homeConfig, new Date());
+
+    container = document.createElement("div");
+    portal = document.createElement("div");
+    document.body.append(container, portal);
+    root = createRoot(container);
+
+    await act(async () =>
+      root.render(
+        <PortalContainerContext value={portal}>
+          <Home
+            view={view}
+            now={new Date()}
+            hass={hass}
+            language="fr"
+            security={buildSecurityView(hass, homeConfig)}
+            vacuum={homeVacuumSummary(hass, homeConfig)}
+            isBusy={() => false}
+            onAction={vi.fn()}
+          />
+        </PortalContainerContext>,
+      ),
+    );
+
+    expect(container.querySelector(".grid-cols-2")).toBeNull();
+    const chip = container.querySelector(
+      'button[aria-label^="Régler le chauffage dans Chambre Clara"]',
+    )!;
+    expect(chip).not.toBeNull();
+    expect(chip.parentElement?.className).toContain("items-end");
   });
 });
 

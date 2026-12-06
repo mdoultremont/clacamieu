@@ -55,7 +55,7 @@ function summarizeHeaters(heaters: RoomHeater[], language: string) {
 }
 
 /**
- * Compact heating target chip for Home tiles and Pièces large cards.
+ * Compact heating target chip for room cards on Home and Pièces.
  * Tapping opens a bottom drawer with large +/- controls and mode selection.
  */
 export function RoomHeaterChip({

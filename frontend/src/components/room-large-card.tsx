@@ -8,11 +8,11 @@ import {
 } from "../room-card";
 import type { ServiceAction } from "../types";
 import { co2Scale, Meter } from "./air-meter";
-import { FooterItem, RoomLightButton, RoomMarks } from "./room-card";
+import { RoomFooter, RoomLightButton, RoomMarks } from "./room-card";
 import { RoomHeaterChip } from "./room-heater-chip";
 import { prefetchRoom } from "../prefetch";
 import { RouteLink } from "./route-link";
-import { Tray, TrayLine } from "./tray";
+import { Tray } from "./tray";
 
 const levelText = {
   good: null,
@@ -21,9 +21,9 @@ const levelText = {
 } satisfies Record<NonNullable<RoomCardData["co2"]>["level"], string | null>;
 
 /**
- * A Large room on Pièces: full width, with the temperature where the tile
- * shows it, a CO₂ line when the room measures it, and every other reading
- * in its tray line.
+ * A full-width room card for Home and Large rooms on Pièces: temperature and
+ * heating target on the right, a CO₂ line when the room measures it, and every
+ * other reading in its tray line.
  */
 export function RoomLargeCard({
   room,
@@ -73,24 +73,27 @@ export function RoomLargeCard({
               </p>
             )}
           </div>
-          {room.temperature !== null && (
-            <span className="shrink-0 text-xl font-semibold tracking-tight tabular-nums">
-              {room.temperature}°
-            </span>
+          {(room.temperature !== null || room.heaters.length > 0) && (
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              {room.temperature !== null && (
+                <span className="text-xl leading-none font-semibold tracking-tight tabular-nums">
+                  {room.temperature}°
+                </span>
+              )}
+              {room.heaters.length > 0 && (
+                <RoomHeaterChip
+                  roomId={room.id}
+                  roomName={room.name}
+                  roomTemperature={room.temperature}
+                  heaters={room.heaters}
+                  language={language}
+                  isBusy={isBusy}
+                  onAction={onAction}
+                />
+              )}
+            </div>
           )}
         </div>
-        {room.heaters.length > 0 && (
-          <RoomHeaterChip
-            roomId={room.id}
-            roomName={room.name}
-            roomTemperature={room.temperature}
-            heaters={room.heaters}
-            language={language}
-            isBusy={isBusy}
-            onAction={onAction}
-            className="self-start"
-          />
-        )}
         {co2 && (
           <div className="flex items-center gap-2.5">
             <dl className="flex shrink-0 items-baseline gap-2">
@@ -117,12 +120,13 @@ export function RoomLargeCard({
         )}
       </div>
       {(footer.length > 0 || hasDeviceMarks(room)) && (
-        <TrayLine className="flex-wrap gap-x-3 gap-y-1 whitespace-normal tabular-nums">
-          {footer.map((item) => (
-            <FooterItem key={item.kind} item={item} />
-          ))}
-          <RoomMarks room={room} language={language} className="ml-auto" />
-        </TrayLine>
+        <RoomFooter
+          items={footer}
+          marks={(detail) => (
+            <RoomMarks room={room} language={language} detail={detail} />
+          )}
+          marksKey={`${room.offline}|${room.battery?.value}|${room.battery?.level}`}
+        />
       )}
     </Tray>
   );
