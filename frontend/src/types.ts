@@ -247,6 +247,16 @@ export type ServiceAction = {
   | { domain: "light"; service: "turn_on"; data: { brightness_pct: number } }
   | { domain: "scene"; service: "turn_on" }
   | {
+      domain: "clacamieu";
+      service: "room_toggle" | "room_cycle";
+      data: { area_id: string };
+    }
+  | {
+      domain: "clacamieu";
+      service: "room_set_scene";
+      data: { area_id: string; entity_id: string };
+    }
+  | {
       domain: "script";
       service: "turn_on";
       data: { variables: LightingCommand };

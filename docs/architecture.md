@@ -184,7 +184,7 @@ built from realistic Home Assistant data:
 
 The development harness allows these read-only commands in addition to the
 registries, panels, user, and configuration: `clacamieu/dashboard/config`,
-`clacamieu/dashboard/cycles`,
+`clacamieu/dashboard/cycles`, `clacamieu/scenes/list`,
 `frontend/get_user_data`, `energy/get_prefs`,
 `recorder/statistics_during_period`, `recorder/get_statistics_metadata`,
 `get_services`, `repairs/list_issues`, `logbook/get_events`,
@@ -222,6 +222,29 @@ The companion apps open the user's default panel. Home Assistant stores it as
 `default_panel` in the `core` frontend user data and accepts any panel, although
 its profile picker lists only dashboards. The Plus screen writes that field for
 the current user.
+
+## Room scenes architecture
+
+`lights/room_scenes.py` and `lights/websocket.py` manage native Home Assistant
+scenes per room without creating a separate config-entry family. Scene
+definitions live in Home Assistant's `scenes.yaml` (atomically written, followed
+by `scene.reload` and assigning the scene's `area_id` in the entity registry),
+so scenes remain editable in both Maison and Home Assistant's native scene
+editor. Per-room scene ordering and cycle membership live in a dedicated
+`clacamieu.scenes` store (version 1); the first scene in order is the room's
+default scene.
+
+Leaf lights in the area are resolved by excluding light groups that expose a
+member `entity_id` list, and targets are filtered against each light's live
+`supported_color_modes` and Kelvin bounds. Admin-only WebSocket commands
+(`clacamieu/scenes/save`, `delete`, `reorder`, `seed_defaults`, `preview`,
+`restore`) handle editing and live preview. The first preview per
+`(connection, area_id)` snapshots the room's leaf lights and restores them on
+cancel or WebSocket disconnect; saving clears the snapshot. The integration
+also registers `clacamieu.room_toggle`, `clacamieu.room_cycle`, and
+`clacamieu.room_set_scene` services targeted by `area_id`, tracking the runtime
+active scene per room so wall switches and Maison share one order. Existing
+per-room lighting scripts keep priority in `room-lighting.ts`.
 
 ## Light Group+ architecture
 

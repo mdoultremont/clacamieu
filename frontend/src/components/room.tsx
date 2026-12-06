@@ -6,7 +6,9 @@ import {
   ChevronRight,
   Lightbulb,
   MoveRight,
+  Pencil,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   TrendingDown,
   TrendingUp,
@@ -46,6 +48,8 @@ import { useEnergyToday } from "../use-energy-today";
 import { climateTrend, type ClimateTrend } from "../climate-trend";
 import { useClimateHistory } from "../use-climate-history";
 import type { RoomLighting } from "../room-lighting";
+import { buildRoomSceneChips } from "../room-scenes-core";
+import type { RoomScenesState } from "../use-room-scenes";
 import { AirMeter, co2Scale, meterPercent } from "./air-meter";
 import { entityIcons } from "./entity-icon";
 import { SensorRows } from "./sensor-rows";
@@ -70,6 +74,11 @@ import { Switch } from "./ui/switch";
 const RoomCustomization = lazy(() =>
   import("./room-customization").then((module) => ({
     default: module.RoomCustomization,
+  })),
+);
+const RoomScenesEditor = lazy(() =>
+  import("./room-scenes-editor").then((module) => ({
+    default: module.RoomScenesEditor,
   })),
 );
 
@@ -97,6 +106,7 @@ export function Room({
   view,
   hass,
   lighting,
+  scenesApi,
   language,
   onMoreInfo,
   isBusy,
@@ -108,6 +118,7 @@ export function Room({
   hass: HassLike;
   now: Date;
   lighting: RoomLighting | null;
+  scenesApi?: RoomScenesState;
   onMoreInfo: (entityId: string) => void;
   language: string;
   /** Saves the room's element order and displays; absent for non-admins. */
@@ -117,6 +128,13 @@ export function Room({
   const [customizing, setCustomizing] = useState(false);
   // Stays mounted after the first open, so the drawer can animate closed.
   const [customizationOpened, setCustomizationOpened] = useState(false);
+  const [editingScenes, setEditingScenes] = useState(false);
+  const [scenesEditorOpened, setScenesEditorOpened] = useState(false);
+  const canEditScenes = Boolean(hass.user.is_admin && scenesApi);
+  const openScenesEditor = () => {
+    setScenesEditorOpened(true);
+    setEditingScenes(true);
+  };
   const shown = <T extends RoomElement>(elements: T[]) =>
     elements.filter((element) => element.display !== "hidden");
   const lights = shown(view.lights);
@@ -191,6 +209,7 @@ export function Room({
           language={language}
           isBusy={isBusy}
           onAction={onAction}
+          onEditScenes={canEditScenes ? openScenesEditor : undefined}
         />
       ) : (
         <>
@@ -210,23 +229,37 @@ export function Room({
               </div>
             </Tray>
           )}
-          {view.scenes.length > 0 && (
+          {(view.scenes.length > 0 || (canEditScenes && lights.length > 0)) && (
             <Tray>
               <section aria-label={t.scenes} className="tray-card p-4">
-                <SceneChips
-                  scenes={view.scenes.map((scene) => ({
-                    id: scene.id,
-                    name: scene.name,
-                    action: {
-                      domain: "scene",
-                      service: "turn_on",
-                      entityId: scene.id,
-                      label: scene.name,
-                    },
-                  }))}
-                  isBusy={isBusy}
-                  onAction={onAction}
-                />
+                {view.scenes.length > 0 ? (
+                  <SceneChips
+                    scenes={buildRoomSceneChips({
+                      areaId: view.id,
+                      roomName: view.name,
+                      areaScenes: view.scenes,
+                      roomScenes: scenesApi?.data,
+                    })}
+                    activeId={
+                      view.lightsOn > 0
+                        ? (scenesApi?.data?.active_scene_id ?? null)
+                        : null
+                    }
+                    language={language}
+                    isBusy={isBusy}
+                    onAction={onAction}
+                    onEditScenes={canEditScenes ? openScenesEditor : undefined}
+                  />
+                ) : (
+                  <Button
+                    variant="secondary"
+                    className="min-h-11 w-full rounded-full"
+                    onClick={openScenesEditor}
+                  >
+                    <Sparkles className="size-4" />
+                    {t.setupScenes}
+                  </Button>
+                )}
               </section>
             </Tray>
           )}
@@ -348,6 +381,19 @@ export function Room({
             open={customizing}
             onOpenChange={setCustomizing}
             onSave={onCustomize}
+          />
+        </Suspense>
+      )}
+      {canEditScenes && scenesApi && scenesEditorOpened && (
+        <Suspense fallback={null}>
+          <RoomScenesEditor
+            areaId={view.id}
+            roomName={view.name}
+            hass={hass}
+            language={language}
+            open={editingScenes}
+            onOpenChange={setEditingScenes}
+            scenesApi={scenesApi}
           />
         </Suspense>
       )}
@@ -591,24 +637,52 @@ function CycleTile({
 
 function SceneChips({
   scenes,
+  activeId,
+  language,
   isBusy,
   onAction,
+  onEditScenes,
 }: {
   scenes: { id: string; name: string; action: ServiceAction }[];
+  activeId?: string | null;
+  language: string;
+  onEditScenes?: () => void;
 } & ActionProps) {
+  const t = messages(language);
   return (
-    <div className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]">
-      {scenes.map((scene) => (
+    <div className="flex items-center gap-2">
+      <div className="-ml-4 flex min-w-0 flex-1 gap-2 overflow-x-auto pl-4 pr-1 [scrollbar-width:none]">
+        {scenes.map((scene) => {
+          const active = activeId === scene.id;
+          return (
+            <Button
+              key={scene.id}
+              variant="secondary"
+              disabled={isBusy(scene.action.entityId)}
+              aria-pressed={active || undefined}
+              className={cn(
+                "min-h-11 shrink-0 rounded-full px-4",
+                active && `${glowBadge} hover:bg-glow/90`,
+              )}
+              onClick={() => onAction(scene.action)}
+            >
+              {scene.name}
+            </Button>
+          );
+        })}
+      </div>
+      {onEditScenes && (
         <Button
-          key={scene.id}
-          variant="secondary"
-          disabled={isBusy(scene.action.entityId)}
-          className="min-h-11 shrink-0 rounded-full px-4"
-          onClick={() => onAction(scene.action)}
+          variant="outline"
+          size="icon"
+          className="size-11 shrink-0 rounded-full border-dashed text-muted-foreground"
+          aria-label={t.editScenes}
+          title={t.editScenes}
+          onClick={onEditScenes}
         >
-          {scene.name}
+          <Pencil className="size-4" />
         </Button>
-      ))}
+      )}
     </div>
   );
 }
@@ -838,11 +912,13 @@ function LightingTray({
   language,
   isBusy,
   onAction,
+  onEditScenes,
 }: {
   name: string;
   lighting: RoomLighting;
   lights: RoomLight[];
   language: string;
+  onEditScenes?: () => void;
 } & ActionProps) {
   const t = messages(language);
   const [value, setValue] = useState(lighting.brightness ?? 100);
@@ -918,8 +994,26 @@ function LightingTray({
             </span>
           </div>
         )}
-        {lighting.scenes.length > 0 && (
-          <SceneChips scenes={lighting.scenes} isBusy={isBusy} onAction={onAction} />
+        {lighting.scenes.length > 0 ? (
+          <SceneChips
+            scenes={lighting.scenes}
+            activeId={lighting.activeSceneId}
+            language={language}
+            isBusy={isBusy}
+            onAction={onAction}
+            onEditScenes={onEditScenes}
+          />
+        ) : (
+          onEditScenes && (
+            <Button
+              variant="secondary"
+              className="min-h-11 w-full rounded-full"
+              onClick={onEditScenes}
+            >
+              <Sparkles className="size-4" />
+              {t.setupScenes}
+            </Button>
+          )
         )}
       </section>
       {lights.length > 0 && (

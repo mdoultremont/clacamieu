@@ -237,5 +237,41 @@
       "cost_last_3_months": {"name": "Cost over the last 3 months"},
       "cost_last_365_days": {"name": "Cost over the last 365 days"}
     }
+  },
+  "services": {
+    "room_toggle": {
+      "name": "Toggle room lighting",
+      "description": "Turn off the room's lights if any are on, otherwise activate its default scene.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "Home Assistant area ID of the room."
+        }
+      }
+    },
+    "room_cycle": {
+      "name": "Cycle room scene",
+      "description": "Activate the next scene in the room's configured cycle order.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "Home Assistant area ID of the room."
+        }
+      }
+    },
+    "room_set_scene": {
+      "name": "Activate room scene",
+      "description": "Activate a scene for a room and record it as the room's active scene.",
+      "fields": {
+        "area_id": {
+          "name": "Room",
+          "description": "Home Assistant area ID of the room."
+        },
+        "entity_id": {
+          "name": "Scene",
+          "description": "Scene entity ID to activate."
+        }
+      }
+    }
   }
 }
