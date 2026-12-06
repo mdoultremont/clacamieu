@@ -601,8 +601,6 @@ export function FloorplanEditor({
         onOpenChange={(open) => {
           if (!open) close();
         }}
-        shouldScaleBackground={false}
-        noBodyStyles
       >
         <DrawerContent className="config-drawer">{content}</DrawerContent>
       </Drawer>
@@ -1145,7 +1143,7 @@ function Sheet({
         <DrawerTitle>{title}</DrawerTitle>
         <DrawerDescription>{description}</DrawerDescription>
       </DrawerHeader>
-      <DrawerBody data-vaul-no-drag>{children}</DrawerBody>
+      <DrawerBody data-base-ui-swipe-ignore>{children}</DrawerBody>
       <DrawerFooter className="grid auto-cols-fr grid-flow-col">
         {footer}
       </DrawerFooter>

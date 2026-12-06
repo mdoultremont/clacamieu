@@ -1,6 +1,6 @@
 import { act } from "react";
+import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { Portal } from "radix-ui";
 import { expect, it, vi } from "vitest";
 import { PortalContainerContext, usePortalContainer } from "./portal-container";
 
@@ -10,11 +10,7 @@ import { PortalContainerContext, usePortalContainer } from "./portal-container";
 
 function Overlay() {
   const container = usePortalContainer();
-  return (
-    <Portal.Root container={container}>
-      <div role="dialog">Panel overlay</div>
-    </Portal.Root>
-  );
+  return createPortal(<div role="dialog">Panel overlay</div>, container);
 }
 
 it("keeps portals inside the panel shadow root instead of the document body", async () => {
@@ -76,7 +72,7 @@ it("mounts the real Drawer content in the panel shadow root", async () => {
   const { Drawer, DrawerContent, DrawerTitle, DrawerDescription } =
     await import("./components/ui/drawer");
   await checkPortal(
-    <Drawer open noBodyStyles>
+    <Drawer open>
       <DrawerContent>
         <DrawerTitle>Card</DrawerTitle>
         <DrawerDescription>Options</DrawerDescription>

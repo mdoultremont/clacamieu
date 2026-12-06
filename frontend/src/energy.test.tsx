@@ -258,7 +258,7 @@ describe("energy screen and loading", () => {
     expect(container.querySelectorAll('svg [role="button"]')).toHaveLength(
       count,
     );
-    expect(button.getAttribute("aria-checked")).toBe("true");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
   });
   it("offers a retry when the energy preferences fail to load", async () => {
     const original = vi.mocked(hass.callWS).getMockImplementation()!;

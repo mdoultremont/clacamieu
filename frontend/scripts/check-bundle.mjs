@@ -89,7 +89,7 @@ assert(
 );
 // A string each editor-only library ships in its JavaScript.
 for (const [library, marker] of [
-  ["vaul", "DrawerContext"],
+  ["@base-ui/react/drawer", "--drawer-swipe-movement-y"],
   ["cmdk", "cmdk-input"],
   ["@dnd-kit", "DndDescribedBy"],
 ]) {

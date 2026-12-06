@@ -172,14 +172,14 @@ describe("configuration flow", () => {
     });
     const size = (label: string) =>
       Array.from(
-        shadow.querySelectorAll('[role="dialog"] [role="radio"]'),
+        shadow.querySelectorAll('[role="dialog"] [data-slot="segmented-item"]'),
       ).find((item) => item.textContent === label) as HTMLButtonElement;
     // Without a temperature reading the room defaults to a small tile.
-    expect(size("Small").getAttribute("aria-checked")).toBe("true");
+    expect(size("Small").getAttribute("aria-pressed")).toBe("true");
     await act(async () => {
       size("Large").click();
     });
-    expect(size("Large").getAttribute("aria-checked")).toBe("true");
+    expect(size("Large").getAttribute("aria-pressed")).toBe("true");
     await clickAndGoBack("Done");
     expect(
       vi

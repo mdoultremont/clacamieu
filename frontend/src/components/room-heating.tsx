@@ -1,4 +1,4 @@
-import { Flame, Minus, Plus } from "lucide-react";
+import { Flame, Minus, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { messages } from "../i18n";
@@ -16,6 +16,7 @@ import { Tray } from "./tray";
 import {
   Drawer,
   DrawerBody,
+  DrawerClose,
   DrawerContent,
   DrawerDescription,
   DrawerHeader,
@@ -279,7 +280,7 @@ export function RoomHeaterDrawer({
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent className="config-drawer">
-        <DrawerHeader className="group-data-[vaul-drawer-direction=bottom]/drawer-content:text-left">
+        <DrawerHeader className="text-left">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <DrawerTitle className="truncate text-base">
@@ -291,7 +292,15 @@ export function RoomHeaterDrawer({
                 </DrawerDescription>
               )}
             </div>
-            {single && <StatusPill heater={single} language={language} />}
+            <div className="flex shrink-0 items-center gap-2">
+              {single && <StatusPill heater={single} language={language} />}
+              <DrawerClose
+                aria-label={t.close}
+                className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                <X className="size-4" aria-hidden />
+              </DrawerClose>
+            </div>
           </div>
         </DrawerHeader>
         <DrawerBody>

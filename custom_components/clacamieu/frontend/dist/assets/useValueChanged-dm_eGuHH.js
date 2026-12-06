@@ -1,0 +1,1 @@
+import{r as o}from"./dashboard-config-DPsj3Szl.js";import{b as s,a as c}from"./useControlled-D8QuY3tt.js";function f(e,a){const r=o.useRef(e),t=s(a);c(()=>{r.current!==e&&t(r.current),r.current=e},[e,t])}export{f as u};
