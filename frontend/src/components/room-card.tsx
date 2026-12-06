@@ -63,19 +63,21 @@ export function RoomCard({
             </span>
           )}
         </div>
-        <p className="truncate font-medium">{room.name}</p>
-        {room.heaters.length > 0 && (
-          <RoomHeaterChip
-            roomId={room.id}
-            roomName={room.name}
-            roomTemperature={room.temperature}
-            heaters={room.heaters}
-            language={language}
-            isBusy={isBusy}
-            onAction={onAction}
-            className="self-start"
-          />
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <p className="min-w-24 flex-1 truncate font-medium">{room.name}</p>
+          {room.heaters.length > 0 && (
+            <RoomHeaterChip
+              roomId={room.id}
+              roomName={room.name}
+              roomTemperature={room.temperature}
+              heaters={room.heaters}
+              language={language}
+              isBusy={isBusy}
+              onAction={onAction}
+              className="ml-auto"
+            />
+          )}
+        </div>
       </div>
       <RoomFooter
         items={buildRoomFooter(room, today, language)}
