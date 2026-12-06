@@ -32,6 +32,7 @@ import { loadRoom } from "./prefetch";
 import { pruneMissingFloorplanAreas } from "./floorplan-limits";
 import { buildHomeView } from "./home-view";
 import { buildRoomLighting, lightingControllers } from "./room-lighting";
+import { useRoomScenes } from "./use-room-scenes";
 import { browserLanguage, hasLocale, loadLocale, messages } from "./i18n";
 import type { ClacamieuPanel, PanelStore } from "./panel";
 import type { DashboardConfig, ServiceAction } from "./types";
@@ -313,12 +314,17 @@ function Maison({
       if (!current) return false;
       setError(null);
       try {
-        await current.callService(
-          action.domain,
-          action.service,
-          "data" in action ? action.data : {},
-          { entity_id: action.entityId },
-        );
+        if (action.domain === "clacamieu") {
+          await current.callService(action.domain, action.service, action.data);
+          void roomScenes.refresh();
+        } else {
+          await current.callService(
+            action.domain,
+            action.service,
+            "data" in action ? action.data : {},
+            { entity_id: action.entityId },
+          );
+        }
         return true;
       } catch (reason) {
         setError(
@@ -342,10 +348,13 @@ function Maison({
   }
   const screen = route.screen;
   const areaId = route.screen === "room" ? route.areaId : null;
+  const roomScenes = useRoomScenes(hass, areaId);
   const lighting = useMemo(
     () =>
-      hass && areaId ? buildRoomLighting(hass, areaId, controllers) : null,
-    [hass, areaId, controllers],
+      hass && areaId
+        ? buildRoomLighting(hass, areaId, controllers, roomScenes.data)
+        : null,
+    [hass, areaId, controllers, roomScenes.data],
   );
   const home = useMemo(
     () =>
@@ -596,6 +605,7 @@ function Maison({
                       now={now}
                       onMoreInfo={openMoreInfo}
                       lighting={lighting!}
+                      scenesApi={roomScenes}
                       language={hass.language}
                       onAction={runAction}
                       isBusy={isBusy}

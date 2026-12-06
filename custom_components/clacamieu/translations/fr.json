@@ -333,5 +333,41 @@
         "name": "Coût des 365 derniers jours"
       }
     }
+  },
+  "services": {
+    "room_toggle": {
+      "name": "Allumer ou éteindre une pièce",
+      "description": "Éteint les lumières de la pièce si au moins une est allumée, sinon active sa scène par défaut.",
+      "fields": {
+        "area_id": {
+          "name": "Pièce",
+          "description": "Identifiant de la pièce Home Assistant."
+        }
+      }
+    },
+    "room_cycle": {
+      "name": "Passer à la scène suivante",
+      "description": "Active la scène suivante dans l’ordre de cycle configuré pour la pièce.",
+      "fields": {
+        "area_id": {
+          "name": "Pièce",
+          "description": "Identifiant de la pièce Home Assistant."
+        }
+      }
+    },
+    "room_set_scene": {
+      "name": "Activer une scène de la pièce",
+      "description": "Active une scène dans la pièce et la mémorise comme scène active.",
+      "fields": {
+        "area_id": {
+          "name": "Pièce",
+          "description": "Identifiant de la pièce Home Assistant."
+        },
+        "entity_id": {
+          "name": "Scène",
+          "description": "Identifiant de l’entité scène à activer."
+        }
+      }
+    }
   }
 }

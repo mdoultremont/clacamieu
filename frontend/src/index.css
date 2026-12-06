@@ -532,3 +532,9 @@ a {
   max-width: calc(100% - 32px);
   z-index: 50;
 }
+.kelvin-slider [data-slot="slider-track"] {
+  background: linear-gradient(90deg, #ffab52 0%, #ffd599 38%, #fff3df 68%, #dceaff 100%);
+}
+.kelvin-slider [data-slot="slider-range"] {
+  background: transparent;
+}

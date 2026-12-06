@@ -32,6 +32,7 @@ const readTypes = new Set([
   "get_config",
   "clacamieu/dashboard/config",
   "clacamieu/dashboard/cycles",
+  "clacamieu/scenes/list",
   "frontend/get_user_data",
   "energy/get_prefs",
   "recorder/statistics_during_period",

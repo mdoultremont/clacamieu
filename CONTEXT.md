@@ -29,6 +29,10 @@ Avoid: Home (for Maison itself), Lovelace dashboard
 An admin's choice, per room, of the order of the room page's lights, devices, and openings and sensors, and of each element's display. An element shows as a Control (Commande), a Power reading (Conso) or a Cycle (Cycle) for smart plugs that measure power, or Hidden (Masqué). Hidden elements fold into one collapsed line at the bottom of the room page. Admins open it with Customize room (Personnaliser la pièce) from the room page header.
 Avoid: room layout, room edit mode
 
+**Room scenes**
+Native Home Assistant scenes (`scenes.yaml`) created, ordered, and edited per room from Maison's lighting section by an admin, with live preview on the room's lights and room-level toggle and cycle services (`clacamieu.room_toggle`, `clacamieu.room_cycle`, `clacamieu.room_set_scene`). The first scene in a room's order is its default scene.
+Its French name is Scènes de la pièce.
+
 **Room card size**
 An admin's choice, per room in Configure Maison, of Large (Grande) or Small (Petite). Without a choice, an indoor room with a temperature reading is Large and any other room is Small. On Pièces, a Large room shows as a full-width card with its temperature beside its name and, when the room measures CO₂, a CO₂ line with a meter, and a Small room as a tile under Other rooms (Autres pièces). Humidity and the other readings sit in the tray line of both. Home tiles keep their size. Room cards of both sizes mark offline devices and a battery below 20 % at the end of their tray line.
 Avoid: main room, featured room
