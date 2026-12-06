@@ -1,6 +1,6 @@
 [project]
 name = "clacamieu"
-version = "1.17.2"
+version = "1.18.0"
 description = "Personal toolkit for Home Assistant energy, lighting, and devices"
 license = "MIT"
 requires-python = ">=3.13.2,<3.14"
