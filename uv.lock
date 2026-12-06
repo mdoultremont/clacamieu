@@ -588,7 +588,7 @@ wheels = [
 
 [[package]]
 name = "clacamieu"
-version = "1.17.2"
+version = "1.18.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
