@@ -68,7 +68,7 @@ function Sheet({
             <h3 className="px-1 text-xs font-medium text-muted-foreground">
               {group.title}
             </h3>
-            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+            <ul className="divide-y overflow-hidden rounded-xl border">
               {group.sensors.map((sensor) => (
                 <SensorToggle
                   key={sensor.id}

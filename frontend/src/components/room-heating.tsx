@@ -316,7 +316,7 @@ export function RoomHeaterDrawer({
               {heaters.map((heater) => (
                 <div
                   key={heater.id}
-                  className="space-y-3 rounded-xl border border-border/60 bg-card p-3.5"
+                  className="space-y-3 rounded-xl border border-border/60 bg-background p-3.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

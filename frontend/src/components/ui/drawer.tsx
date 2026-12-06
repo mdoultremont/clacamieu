@@ -53,7 +53,7 @@ function DrawerOverlay({
     <DrawerPrimitive.Backdrop
       data-slot="drawer-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-background/80 opacity-[calc(1-var(--drawer-swipe-progress,0))] transition-opacity duration-300 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 data-[swiping]:duration-0",
+        "fixed inset-0 z-50 bg-[var(--drawer-scrim)] backdrop-blur-[2.5px] opacity-[calc(1-var(--drawer-swipe-progress,0))] transition-opacity duration-300 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 data-[swiping]:duration-0",
         className,
       )}
       {...props}
@@ -76,7 +76,7 @@ function DrawerContent({
         <DrawerPrimitive.Popup
           data-slot="drawer-content"
           className={cn(
-            "group/drawer-content relative flex h-auto max-h-[80dvh] w-full flex-col rounded-t-lg border-t bg-background touch-auto",
+            "group/drawer-content relative flex h-auto max-h-[80dvh] w-full flex-col rounded-t-[28px] border-t border-[var(--drawer-border)] bg-card text-card-foreground [box-shadow:var(--drawer-shadow)] min-[721px]:border-x touch-auto",
             "transform-[translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
             "data-[swiping]:select-none data-[swiping]:duration-0",
             "data-[starting-style]:translate-y-full data-[ending-style]:translate-y-full",
@@ -84,7 +84,10 @@ function DrawerContent({
           )}
           {...props}
         >
-          <div className="mx-auto mt-4 h-2 w-[100px] shrink-0 rounded-full bg-muted" />
+          <div
+            data-slot="drawer-handle"
+            className="mx-auto mt-3 h-1 w-9 shrink-0 rounded-full bg-[var(--drawer-handle)]"
+          />
           {children}
         </DrawerPrimitive.Popup>
       </DrawerPrimitive.Viewport>
