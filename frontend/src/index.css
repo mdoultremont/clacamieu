@@ -89,6 +89,11 @@
   --card-shadow: 0 0 0 1px oklch(0.2 0.01 60 / 0.04),
     0 1px 3px oklch(0.2 0.01 60 / 0.06),
     0 8px 20px -8px oklch(0.2 0.01 60 / 0.12);
+  --drawer-scrim: oklch(0.15 0.01 55 / 0.38);
+  --drawer-border: oklch(0.2 0.01 55 / 0.08);
+  --drawer-shadow: 0 -10px 36px -6px oklch(0.16 0.01 55 / 0.22),
+    0 -2px 8px -2px oklch(0.16 0.01 55 / 0.1);
+  --drawer-handle: oklch(0.84 0.006 70);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.141 0.005 285.823);
   --sidebar-primary: oklch(0.21 0.006 285.885);
@@ -142,6 +147,10 @@
   --card-border: var(--border);
   --card-shadow: inset 0 1px 0 oklch(1 0 0 / 0.05),
     0 8px 20px -8px oklch(0 0 0 / 0.6);
+  --drawer-scrim: oklch(0.05 0.004 50 / 0.68);
+  --drawer-border: oklch(1 0 0 / 0.12);
+  --drawer-shadow: 0 -14px 42px -4px oklch(0 0 0 / 0.72);
+  --drawer-handle: oklch(1 0 0 / 0.22);
   --tray-warm: var(--chart-3);
   --tray-teal: var(--chart-2);
   --tray-tint: 3%;
