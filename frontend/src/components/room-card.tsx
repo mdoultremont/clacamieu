@@ -279,7 +279,7 @@ export function fitMarkDetail(
 /** What the marks take from the line: their width and the gap before them. */
 const marksSpace = (marks: number, gap: number) => (marks > 0 ? marks + gap : 0);
 
-function RoomFooter({
+export function RoomFooter({
   items,
   marks,
   marksKey,

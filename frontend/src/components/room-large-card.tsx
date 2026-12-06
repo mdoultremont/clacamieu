@@ -8,11 +8,11 @@ import {
 } from "../room-card";
 import type { ServiceAction } from "../types";
 import { co2Scale, Meter } from "./air-meter";
-import { FooterItem, RoomLightButton, RoomMarks } from "./room-card";
+import { RoomFooter, RoomLightButton, RoomMarks } from "./room-card";
 import { RoomHeaterChip } from "./room-heater-chip";
 import { prefetchRoom } from "../prefetch";
 import { RouteLink } from "./route-link";
-import { Tray, TrayLine } from "./tray";
+import { Tray } from "./tray";
 
 const levelText = {
   good: null,
@@ -120,12 +120,13 @@ export function RoomLargeCard({
         )}
       </div>
       {(footer.length > 0 || hasDeviceMarks(room)) && (
-        <TrayLine className="flex-wrap gap-x-3 gap-y-1 whitespace-normal tabular-nums">
-          {footer.map((item) => (
-            <FooterItem key={item.kind} item={item} />
-          ))}
-          <RoomMarks room={room} language={language} className="ml-auto" />
-        </TrayLine>
+        <RoomFooter
+          items={footer}
+          marks={(detail) => (
+            <RoomMarks room={room} language={language} detail={detail} />
+          )}
+          marksKey={`${room.offline}|${room.battery?.value}|${room.battery?.level}`}
+        />
       )}
     </Tray>
   );
