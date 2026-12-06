@@ -1,28 +1,102 @@
 import { hassIndex } from "./hass-index";
 import { numeric } from "./home-view";
+import {
+  parseRoomScenesPayload,
+  type LightSceneTarget,
+  type RoomSceneItem,
+  type RoomScenesPayload,
+} from "./room-scenes-core";
 import type { HassEntity, HassLike } from "./types";
 
-export interface LightSceneTarget {
-  on: boolean;
-  brightness_pct?: number;
-  color_temp_kelvin?: number;
-  hs_color?: [number, number];
+export {
+  parseRoomScenesPayload,
+  type LightSceneTarget,
+  type RoomSceneItem,
+  type RoomScenesPayload,
+} from "./room-scenes-core";
+
+export async function wsSeedDefaults(
+  hass: HassLike,
+  areaId: string,
+  language: string,
+): Promise<RoomScenesPayload> {
+  const raw = await hass.callWS<unknown>({
+    type: "clacamieu/scenes/seed_defaults",
+    area_id: areaId,
+    language,
+  });
+  return parseRoomScenesPayload(raw, areaId);
 }
 
-export interface RoomSceneItem {
-  entity_id: string;
-  scene_id: string | null;
-  name: string;
-  editable: boolean;
-  platform: string | null;
-  in_cycle: boolean;
-  lights: Record<string, LightSceneTarget>;
+export async function wsSaveScene(
+  hass: HassLike,
+  areaId: string,
+  params: {
+    scene_id?: string | null;
+    name: string;
+    lights: Record<string, LightSceneTarget>;
+    in_cycle: boolean;
+  },
+): Promise<RoomScenesPayload> {
+  const raw = await hass.callWS<unknown>({
+    type: "clacamieu/scenes/save",
+    area_id: areaId,
+    name: params.name,
+    lights: params.lights,
+    in_cycle: params.in_cycle,
+    ...(params.scene_id ? { scene_id: params.scene_id } : {}),
+  });
+  return parseRoomScenesPayload(raw, areaId);
 }
 
-export interface RoomScenesPayload {
-  area_id: string;
-  active_scene_id: string | null;
-  scenes: RoomSceneItem[];
+export async function wsDeleteScene(
+  hass: HassLike,
+  areaId: string,
+  sceneId: string,
+): Promise<RoomScenesPayload> {
+  const raw = await hass.callWS<unknown>({
+    type: "clacamieu/scenes/delete",
+    area_id: areaId,
+    scene_id: sceneId,
+  });
+  return parseRoomScenesPayload(raw, areaId);
+}
+
+export async function wsReorderScenes(
+  hass: HassLike,
+  areaId: string,
+  order: string[],
+  cycle: string[],
+): Promise<RoomScenesPayload> {
+  const raw = await hass.callWS<unknown>({
+    type: "clacamieu/scenes/reorder",
+    area_id: areaId,
+    order,
+    cycle,
+  });
+  return parseRoomScenesPayload(raw, areaId);
+}
+
+export async function wsPreviewScene(
+  hass: HassLike,
+  areaId: string,
+  lights: Record<string, LightSceneTarget>,
+): Promise<void> {
+  await hass.callWS<unknown>({
+    type: "clacamieu/scenes/preview",
+    area_id: areaId,
+    lights,
+  });
+}
+
+export async function wsRestorePreview(
+  hass: HassLike,
+  areaId: string,
+): Promise<void> {
+  await hass.callWS<unknown>({
+    type: "clacamieu/scenes/restore",
+    area_id: areaId,
+  });
 }
 
 export interface LeafLightInfo {
@@ -190,62 +264,6 @@ export function captureCurrentLights(
     map[light.id] = { ...light.current };
   }
   return map;
-}
-
-export function parseRoomScenesPayload(
-  raw: unknown,
-  fallbackAreaId: string,
-): RoomScenesPayload {
-  if (!raw || typeof raw !== "object") {
-    return { area_id: fallbackAreaId, active_scene_id: null, scenes: [] };
-  }
-  const obj = raw as Record<string, unknown>;
-  const rawScenes = Array.isArray(obj.scenes) ? obj.scenes : [];
-  const scenes: RoomSceneItem[] = [];
-  for (const entry of rawScenes) {
-    if (!entry || typeof entry !== "object") continue;
-    const item = entry as Record<string, unknown>;
-    if (typeof item.entity_id !== "string" || typeof item.name !== "string")
-      continue;
-    const lights: Record<string, LightSceneTarget> = {};
-    if (item.lights && typeof item.lights === "object") {
-      for (const [eid, rawTarget] of Object.entries(
-        item.lights as Record<string, unknown>,
-      )) {
-        if (!rawTarget || typeof rawTarget !== "object") continue;
-        const t = rawTarget as Record<string, unknown>;
-        const target: LightSceneTarget = { on: Boolean(t.on) };
-        if (typeof t.brightness_pct === "number")
-          target.brightness_pct = Math.round(t.brightness_pct);
-        if (typeof t.color_temp_kelvin === "number")
-          target.color_temp_kelvin = Math.round(t.color_temp_kelvin);
-        if (
-          Array.isArray(t.hs_color) &&
-          t.hs_color.length === 2 &&
-          typeof t.hs_color[0] === "number" &&
-          typeof t.hs_color[1] === "number"
-        ) {
-          target.hs_color = [t.hs_color[0], t.hs_color[1]];
-        }
-        lights[eid] = target;
-      }
-    }
-    scenes.push({
-      entity_id: item.entity_id,
-      scene_id: typeof item.scene_id === "string" ? item.scene_id : null,
-      name: item.name,
-      editable: Boolean(item.editable),
-      platform: typeof item.platform === "string" ? item.platform : null,
-      in_cycle: Boolean(item.in_cycle),
-      lights,
-    });
-  }
-  return {
-    area_id: typeof obj.area_id === "string" ? obj.area_id : fallbackAreaId,
-    active_scene_id:
-      typeof obj.active_scene_id === "string" ? obj.active_scene_id : null,
-    scenes,
-  };
 }
 
 export function kelvinToPreviewColor(kelvin: number): string {

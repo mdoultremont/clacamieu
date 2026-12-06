@@ -48,7 +48,8 @@ import { useEnergyToday } from "../use-energy-today";
 import { climateTrend, type ClimateTrend } from "../climate-trend";
 import { useClimateHistory } from "../use-climate-history";
 import type { RoomLighting } from "../room-lighting";
-import type { RoomScenesApi } from "../use-room-scenes";
+import { buildRoomSceneChips } from "../room-scenes-core";
+import type { RoomScenesState } from "../use-room-scenes";
 import { AirMeter, co2Scale, meterPercent } from "./air-meter";
 import { entityIcons } from "./entity-icon";
 import { SensorRows } from "./sensor-rows";
@@ -117,7 +118,7 @@ export function Room({
   hass: HassLike;
   now: Date;
   lighting: RoomLighting | null;
-  scenesApi?: RoomScenesApi;
+  scenesApi?: RoomScenesState;
   onMoreInfo: (entityId: string) => void;
   language: string;
   /** Saves the room's element order and displays; absent for non-admins. */
@@ -233,40 +234,12 @@ export function Room({
               <section aria-label={t.scenes} className="tray-card p-4">
                 {view.scenes.length > 0 ? (
                   <SceneChips
-                    scenes={(() => {
-                      const savedOrder = new Map(
-                        (scenesApi?.data?.scenes ?? []).map((s, idx) => [
-                          s.entity_id,
-                          idx,
-                        ]),
-                      );
-                      const useClacamieu =
-                        !!scenesApi?.data?.scenes.some((s) => s.editable);
-                      return [...view.scenes]
-                        .sort(
-                          (a, b) =>
-                            (savedOrder.get(a.id) ?? view.scenes.length) -
-                            (savedOrder.get(b.id) ?? view.scenes.length),
-                        )
-                        .map((scene) => ({
-                          id: scene.id,
-                          name: scene.name,
-                          action: useClacamieu
-                            ? {
-                                domain: "clacamieu" as const,
-                                service: "room_set_scene" as const,
-                                entityId: scene.id,
-                                label: scene.name,
-                                data: { area_id: view.id, entity_id: scene.id },
-                              }
-                            : {
-                                domain: "scene" as const,
-                                service: "turn_on" as const,
-                                entityId: scene.id,
-                                label: scene.name,
-                              },
-                        }));
-                    })()}
+                    scenes={buildRoomSceneChips({
+                      areaId: view.id,
+                      roomName: view.name,
+                      areaScenes: view.scenes,
+                      roomScenes: scenesApi?.data,
+                    })}
                     activeId={
                       view.lightsOn > 0
                         ? (scenesApi?.data?.active_scene_id ?? null)
@@ -689,8 +662,7 @@ function SceneChips({
               aria-pressed={active || undefined}
               className={cn(
                 "min-h-11 shrink-0 rounded-full px-4",
-                active &&
-                  "bg-glow text-glow-foreground hover:bg-glow/90 shadow-[0_6px_18px_-8px_var(--glow)]",
+                active && `${glowBadge} hover:bg-glow/90`,
               )}
               onClick={() => onAction(scene.action)}
             >

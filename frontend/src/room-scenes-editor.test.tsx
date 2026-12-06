@@ -7,7 +7,7 @@ import { PortalContainerContext } from "./portal-container";
 import { buildRoomLighting } from "./room-lighting";
 import { buildRoomView } from "./room-view";
 import type { HassEntity, HassLike } from "./types";
-import type { RoomScenesApi } from "./use-room-scenes";
+import type { RoomScenesState } from "./use-room-scenes";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -52,8 +52,13 @@ function entity(
   };
 }
 
-function makeHass(isAdmin = true): HassLike {
-  return {
+function makeHass(isAdmin = true) {
+  const callWS = vi.fn(async () => ({
+    area_id: "living",
+    active_scene_id: "scene.salon_ambiance",
+    scenes: [],
+  }));
+  const hass: HassLike = {
     areas: { living: { area_id: "living", name: "Salon", icon: null } },
     devices: {},
     entities: {
@@ -71,18 +76,19 @@ function makeHass(isAdmin = true): HassLike {
         color_temp_kelvin: 2700,
       }),
       "scene.salon_ambiance": entity("scene.salon_ambiance", "unknown", {
-        friendly_name: "Ambiance",
+        friendly_name: "Salon · Ambiance",
       }),
     },
     panels: {},
     user: { id: "u1", name: "User", is_admin: isAdmin },
     language: "fr",
     callService: vi.fn(async () => undefined),
-    callWS: vi.fn(async () => ({}) as never),
+    callWS: callWS as unknown as HassLike["callWS"],
   };
+  return { hass, callWS };
 }
 
-function makeScenesApi(overrides: Partial<RoomScenesApi> = {}): RoomScenesApi {
+function makeScenesState(overrides: Partial<RoomScenesState> = {}): RoomScenesState {
   return {
     data: {
       area_id: "living",
@@ -91,7 +97,7 @@ function makeScenesApi(overrides: Partial<RoomScenesApi> = {}): RoomScenesApi {
         {
           entity_id: "scene.salon_ambiance",
           scene_id: "sc1",
-          name: "Ambiance",
+          name: "Salon · Ambiance",
           editable: true,
           platform: "homeassistant",
           in_cycle: true,
@@ -107,36 +113,15 @@ function makeScenesApi(overrides: Partial<RoomScenesApi> = {}): RoomScenesApi {
     },
     loading: false,
     refresh: vi.fn(async () => undefined),
-    seedDefaults: vi.fn(async () => ({
-      area_id: "living",
-      active_scene_id: null,
-      scenes: [],
-    })),
-    saveScene: vi.fn(async () => ({
-      area_id: "living",
-      active_scene_id: "scene.salon_ambiance",
-      scenes: [],
-    })),
-    deleteScene: vi.fn(async () => ({
-      area_id: "living",
-      active_scene_id: null,
-      scenes: [],
-    })),
-    reorderScenes: vi.fn(async () => ({
-      area_id: "living",
-      active_scene_id: null,
-      scenes: [],
-    })),
-    previewScene: vi.fn(async () => undefined),
-    restorePreview: vi.fn(async () => undefined),
+    setData: vi.fn(),
     ...overrides,
   };
 }
 
 describe("Room scenes integration & editor", () => {
-  it("shows the admin edit scenes button and hides it for non-admins", async () => {
-    const adminHass = makeHass(true);
-    const api = makeScenesApi();
+  it("shows the admin edit scenes button, strips room prefix on chips, and hides button for non-admins", async () => {
+    const { hass: adminHass } = makeHass(true);
+    const api = makeScenesState();
     const view = buildRoomView(adminHass, { home_cards: null, rooms: null }, "living")!;
     const lighting = buildRoomLighting(adminHass, "living", new Set(), api.data)!;
 
@@ -156,8 +141,13 @@ describe("Room scenes integration & editor", () => {
     expect(
       container.querySelector('button[aria-label="Modifier les scènes"]'),
     ).not.toBeNull();
+    // Chip label strips the redundant "Salon · " prefix inside Salon.
+    const chips = [...container.querySelectorAll("button")].map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(chips).toContain("Ambiance");
 
-    const guestHass = makeHass(false);
+    const { hass: guestHass } = makeHass(false);
     await act(async () => {
       root.render(
         <PortalContainerContext.Provider value={portal}>
@@ -181,8 +171,8 @@ describe("Room scenes integration & editor", () => {
   });
 
   it("seeds default scenes from empty state in one tap", async () => {
-    const hass = makeHass(true);
-    const api = makeScenesApi({
+    const { hass, callWS } = makeHass(true);
+    const api = makeScenesState({
       data: { area_id: "living", active_scene_id: null, scenes: [] },
     });
     await mount(
@@ -203,12 +193,16 @@ describe("Room scenes integration & editor", () => {
     await act(async () => {
       seedBtn!.click();
     });
-    expect(api.seedDefaults).toHaveBeenCalledWith("fr");
+    expect(callWS).toHaveBeenCalledWith({
+      type: "clacamieu/scenes/seed_defaults",
+      area_id: "living",
+      language: "fr",
+    });
   });
 
   it("opens a scene, toggles a light off with live preview, and saves", async () => {
-    const hass = makeHass(true);
-    const api = makeScenesApi();
+    const { hass, callWS } = makeHass(true);
+    const api = makeScenesState();
     await mount(
       <RoomScenesEditor
         areaId="living"
@@ -231,8 +225,18 @@ describe("Room scenes integration & editor", () => {
     const nameInput = portal.querySelector<HTMLInputElement>(
       'input[aria-label="Nom de la scène"]',
     );
-    expect(nameInput?.value).toBe("Ambiance");
-    expect(api.previewScene).toHaveBeenCalledTimes(1);
+    expect(nameInput?.value).toBe("Salon · Ambiance");
+    expect(callWS).toHaveBeenCalledWith({
+      type: "clacamieu/scenes/preview",
+      area_id: "living",
+      lights: {
+        "light.salon_ceiling": {
+          on: true,
+          brightness_pct: 75,
+          color_temp_kelvin: 2700,
+        },
+      },
+    });
 
     const lampSwitch = portal.querySelector<HTMLElement>(
       '[role="switch"][aria-label="Plafonnier"]',
@@ -241,8 +245,10 @@ describe("Room scenes integration & editor", () => {
     await act(async () => {
       lampSwitch!.click();
     });
-    expect(api.previewScene).toHaveBeenLastCalledWith({
-      "light.salon_ceiling": { on: false },
+    expect(callWS).toHaveBeenLastCalledWith({
+      type: "clacamieu/scenes/preview",
+      area_id: "living",
+      lights: { "light.salon_ceiling": { on: false } },
     });
 
     const saveBtn = [...portal.querySelectorAll("button")].find(
@@ -252,17 +258,19 @@ describe("Room scenes integration & editor", () => {
     await act(async () => {
       saveBtn!.click();
     });
-    expect(api.saveScene).toHaveBeenCalledWith({
+    expect(callWS).toHaveBeenLastCalledWith({
+      type: "clacamieu/scenes/save",
+      area_id: "living",
       scene_id: "sc1",
-      name: "Ambiance",
+      name: "Salon · Ambiance",
       in_cycle: true,
       lights: { "light.salon_ceiling": { on: false } },
     });
   });
 
   it("restores preview snapshot when cancelling scene edits", async () => {
-    const hass = makeHass(true);
-    const api = makeScenesApi();
+    const { hass, callWS } = makeHass(true);
+    const api = makeScenesState();
     await mount(
       <RoomScenesEditor
         areaId="living"
@@ -286,6 +294,9 @@ describe("Room scenes integration & editor", () => {
     await act(async () => {
       cancelBtn!.click();
     });
-    expect(api.restorePreview).toHaveBeenCalled();
+    expect(callWS).toHaveBeenLastCalledWith({
+      type: "clacamieu/scenes/restore",
+      area_id: "living",
+    });
   });
 });

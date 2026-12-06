@@ -18,11 +18,17 @@ import {
   curatedSwatches,
   sceneDotColor,
   sceneQuickSummary,
+  wsDeleteScene,
+  wsPreviewScene,
+  wsReorderScenes,
+  wsRestorePreview,
+  wsSaveScene,
+  wsSeedDefaults,
   type LeafLightInfo,
   type LightSceneTarget,
   type RoomSceneItem,
 } from "../room-scenes";
-import type { RoomScenesApi } from "../use-room-scenes";
+import type { RoomScenesState } from "../use-room-scenes";
 import type { HassLike } from "../types";
 import { ConfigSortableList } from "./config-sortable-list";
 import { CustomizationDrawer } from "./customization-drawer";
@@ -84,10 +90,10 @@ export function RoomScenesEditor({
   language: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  scenesApi: RoomScenesApi;
+  scenesApi: RoomScenesState;
 }) {
   const handleOpenChange = (next: boolean) => {
-    if (!next) void scenesApi.restorePreview().catch(() => {});
+    if (!next) void wsRestorePreview(hass, areaId).catch(() => {});
     onOpenChange(next);
   };
   return (
@@ -116,7 +122,7 @@ function Sheet({
   roomName: string;
   hass: HassLike;
   language: string;
-  scenesApi: RoomScenesApi;
+  scenesApi: RoomScenesState;
   onClose: () => void;
 }) {
   const t = messages(language);
@@ -142,16 +148,16 @@ function Sheet({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const previewActiveRef = useRef(false);
-  const restoreRef = useRef(scenesApi.restorePreview);
-  restoreRef.current = scenesApi.restorePreview;
+  const hassRef = useRef(hass);
+  hassRef.current = hass;
   useEffect(() => {
     return () => {
       if (previewActiveRef.current) {
         previewActiveRef.current = false;
-        void restoreRef.current().catch(() => {});
+        void wsRestorePreview(hassRef.current, areaId).catch(() => {});
       }
     };
-  }, []);
+  }, [areaId]);
 
   const orderedEditable = useMemo(() => {
     if (!orderOverride) return editableScenes;
@@ -171,7 +177,7 @@ function Sheet({
   ) => {
     if (!enabled) return;
     previewActiveRef.current = true;
-    void scenesApi.previewScene(lights).catch(() => {});
+    void wsPreviewScene(hass, areaId, lights).catch(() => {});
   };
 
   function openSceneForEdit(scene: RoomSceneItem) {
@@ -213,7 +219,8 @@ function Sheet({
     setBusy(true);
     setFailed(false);
     try {
-      await scenesApi.seedDefaults(language);
+      const next = await wsSeedDefaults(hass, areaId, language);
+      scenesApi.setData(next);
       setOrderOverride(null);
     } catch {
       setFailed(true);
@@ -222,27 +229,20 @@ function Sheet({
     }
   }
 
-  async function handleSaveOrder() {
-    if (!orderOverride) {
-      onClose();
-      return;
-    }
-    setBusy(true);
+  async function handleReorder(from: number, to: number) {
+    const ids = orderedEditable.map((s) => s.entity_id);
+    const nextOrder = moveItem(ids, from, to);
+    setOrderOverride(nextOrder);
+    const byId = new Map(orderedEditable.map((s) => [s.entity_id, s]));
+    const nextCycle = nextOrder.filter((id) => byId.get(id)?.in_cycle);
     setFailed(false);
     try {
-      const cycle = orderedEditable
-        .filter((s) => s.in_cycle)
-        .map((s) => s.entity_id);
-      await scenesApi.reorderScenes(
-        orderedEditable.map((s) => s.entity_id),
-        cycle,
-      );
+      const next = await wsReorderScenes(hass, areaId, nextOrder, nextCycle);
+      scenesApi.setData(next);
       setOrderOverride(null);
-      onClose();
     } catch {
+      setOrderOverride(null);
       setFailed(true);
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -251,12 +251,13 @@ function Sheet({
     setBusy(true);
     setFailed(false);
     try {
-      await scenesApi.saveScene({
+      const next = await wsSaveScene(hass, areaId, {
         scene_id: editing.scene_id,
         name: editing.name.trim(),
         lights: editing.lights,
         in_cycle: editing.in_cycle,
       });
+      scenesApi.setData(next);
       previewActiveRef.current = false;
       setEditing(null);
       setOrderOverride(null);
@@ -271,7 +272,7 @@ function Sheet({
     previewActiveRef.current = false;
     setEditing(null);
     setFailed(false);
-    void scenesApi.restorePreview().catch(() => {});
+    void wsRestorePreview(hass, areaId).catch(() => {});
   }
 
   async function handleDeleteDraft() {
@@ -279,7 +280,8 @@ function Sheet({
     setBusy(true);
     setFailed(false);
     try {
-      await scenesApi.deleteScene(editing.scene_id);
+      const next = await wsDeleteScene(hass, areaId, editing.scene_id);
+      scenesApi.setData(next);
       previewActiveRef.current = false;
       setConfirmDelete(false);
       setEditing(null);
@@ -294,6 +296,7 @@ function Sheet({
   if (editing) {
     return (
       <SceneDraftView
+        roomName={roomName}
         draft={editing}
         leafLights={leafLights}
         language={language}
@@ -305,7 +308,10 @@ function Sheet({
         onToggleLivePreview={(next) => {
           setLivePreview(next);
           if (next) sendPreview(editing.lights, true);
-          else void scenesApi.restorePreview().catch(() => {});
+          else {
+            previewActiveRef.current = false;
+            void wsRestorePreview(hass, areaId).catch(() => {});
+          }
         }}
         onChange={(next, shouldPreview) => {
           setEditing(next);
@@ -360,10 +366,7 @@ function Sheet({
             <div role="list" className="overflow-hidden rounded-xl border">
               <ConfigSortableList
                 language={language}
-                onMove={(from, to) => {
-                  const ids = orderedEditable.map((s) => s.entity_id);
-                  setOrderOverride(moveItem(ids, from, to));
-                }}
+                onMove={(from, to) => void handleReorder(from, to)}
                 onEdit={(entityId) => {
                   const found = orderedEditable.find(
                     (s) => s.entity_id === entityId,
@@ -399,7 +402,8 @@ function Sheet({
             <div className="flex flex-wrap gap-2 pt-1">
               <Button
                 variant="outline"
-                className="flex-1"
+                className="min-h-11 flex-1"
+                aria-expanded={addMenuOpen}
                 disabled={busy}
                 onClick={() => setAddMenuOpen((v) => !v)}
               >
@@ -408,6 +412,7 @@ function Sheet({
               </Button>
               <Button
                 variant="outline"
+                className="min-h-11"
                 disabled={busy}
                 onClick={() =>
                   startNewScene(
@@ -427,6 +432,7 @@ function Sheet({
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="min-h-11"
                   onClick={() =>
                     startNewScene(
                       `${roomName} · ${t.scenePresetNames.bright}`,
@@ -440,6 +446,7 @@ function Sheet({
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="min-h-11"
                   onClick={() =>
                     startNewScene(
                       `${roomName} · ${t.newScene}`,
@@ -488,12 +495,9 @@ function Sheet({
           </p>
         )}
       </DrawerBody>
-      <DrawerFooter className="grid grid-cols-2">
-        <Button variant="outline" disabled={busy} onClick={onClose}>
-          {t.cancel}
-        </Button>
-        <Button disabled={busy} onClick={() => void handleSaveOrder()}>
-          {busy ? t.saving : t.done}
+      <DrawerFooter>
+        <Button variant="outline" className="w-full" disabled={busy} onClick={onClose}>
+          {t.close}
         </Button>
       </DrawerFooter>
     </>
@@ -501,6 +505,7 @@ function Sheet({
 }
 
 function SceneDraftView({
+  roomName,
   draft,
   leafLights,
   language,
@@ -515,6 +520,7 @@ function SceneDraftView({
   onSave,
   onDelete,
 }: {
+  roomName: string;
   draft: SceneDraft;
   leafLights: readonly LeafLightInfo[];
   language: string;
@@ -533,17 +539,26 @@ function SceneDraftView({
 
   const onLights = leafLights.filter((l) => draft.lights[l.id]?.on);
   const anyDimmableOn = onLights.some((l) => l.dimmable);
-  const anyColorTempOn = onLights.some((l) => l.colorTemp);
-  const roomMinK = onLights.reduce(
-    (acc, l) => (l.colorTemp ? Math.max(acc, l.minKelvin) : acc),
-    2000,
+  const whiteColorTempLights = onLights.filter(
+    (l) => l.colorTemp && !draft.lights[l.id]?.hs_color,
   );
-  const roomMaxK = onLights.reduce(
-    (acc, l) => (l.colorTemp ? Math.min(acc, l.maxKelvin) : acc),
-    6500,
+  const anyColorTempOn = whiteColorTempLights.length > 0;
+  const roomMinK = whiteColorTempLights.reduce(
+    (acc, l) => Math.max(acc, l.minKelvin),
+    -Infinity,
   );
-  const safeMinK = roomMinK < roomMaxK ? roomMinK : 2000;
-  const safeMaxK = roomMinK < roomMaxK ? roomMaxK : 6500;
+  const roomMaxK = whiteColorTempLights.reduce(
+    (acc, l) => Math.min(acc, l.maxKelvin),
+    Infinity,
+  );
+  const safeMinK =
+    Number.isFinite(roomMinK) && Number.isFinite(roomMaxK) && roomMinK < roomMaxK
+      ? roomMinK
+      : 2000;
+  const safeMaxK =
+    Number.isFinite(roomMinK) && Number.isFinite(roomMaxK) && roomMinK < roomMaxK
+      ? roomMaxK
+      : 6500;
 
   const avgBrightness = useMemo(() => {
     const vals = onLights
@@ -632,7 +647,8 @@ function SceneDraftView({
           <Button
             variant="outline"
             size="sm"
-            disabled={busy || leafLights.length === 0}
+            className="min-h-11"
+            disabled={busy || livePreview || leafLights.length === 0}
             onClick={() =>
               onChange(
                 { ...draft, lights: captureCurrentLights(leafLights) },
@@ -667,7 +683,7 @@ function SceneDraftView({
                 <div className="flex items-center gap-3">
                   <Sun className="size-4 shrink-0 text-muted-foreground" />
                   <Slider
-                    aria-label={t.sceneRoomBase}
+                    aria-label={t.brightness(roomName)}
                     className="min-h-11 flex-1"
                     value={[avgBrightness]}
                     min={1}
@@ -708,7 +724,7 @@ function SceneDraftView({
                     onValueChange={([k]) =>
                       applyToAllOn(
                         (l, cur) =>
-                          l.colorTemp
+                          l.colorTemp && !cur.hs_color
                             ? {
                                 on: true,
                                 brightness_pct: cur.brightness_pct,
@@ -724,7 +740,7 @@ function SceneDraftView({
                     onValueCommit={([k]) =>
                       applyToAllOn(
                         (l, cur) =>
-                          l.colorTemp
+                          l.colorTemp && !cur.hs_color
                             ? {
                                 on: true,
                                 brightness_pct: cur.brightness_pct,

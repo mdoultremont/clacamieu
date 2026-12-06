@@ -192,7 +192,6 @@ async def ws_delete_scene(
             msg["id"], websocket_api.ERR_NOT_FOUND, f"Unknown area: {msg['area_id']}"
         )
         return
-    _pop_preview_subscription(connection, msg["area_id"])
     try:
         result = await manager.async_delete_scene(
             area_id=msg["area_id"],
@@ -202,6 +201,7 @@ async def ws_delete_scene(
     except HomeAssistantError as err:
         connection.send_error(msg["id"], websocket_api.ERR_UNKNOWN_ERROR, str(err))
         return
+    _pop_preview_subscription(connection, msg["area_id"])
     connection.send_result(msg["id"], result)
 
 
@@ -262,9 +262,13 @@ async def ws_seed_defaults(
             msg["id"], websocket_api.ERR_NOT_FOUND, f"Unknown area: {msg['area_id']}"
         )
         return
-    result = await manager.async_seed_defaults(
-        area_id=msg["area_id"], language=msg["language"]
-    )
+    try:
+        result = await manager.async_seed_defaults(
+            area_id=msg["area_id"], language=msg["language"]
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_UNKNOWN_ERROR, str(err))
+        return
     connection.send_result(msg["id"], result)
 
 

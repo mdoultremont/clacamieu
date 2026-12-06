@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import os
-import tempfile
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -43,6 +40,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 from homeassistant.util import yaml as yaml_util
+from homeassistant.util.file import write_utf8_file_atomic
 
 from custom_components.clacamieu.const import DOMAIN
 
@@ -242,6 +240,28 @@ def parse_yaml_light_state(raw: Any) -> dict[str, Any]:
     return result
 
 
+def _merge_yaml_entities(
+    existing_entities: Mapping[str, Any],
+    entities_payload: Mapping[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Merge edited light states while keeping untouched entities and attributes."""
+    merged: dict[str, Any] = {
+        eid: val
+        for eid, val in existing_entities.items()
+        if isinstance(eid, str) and eid not in entities_payload
+    }
+    for eid, new_state in entities_payload.items():
+        prev_raw = existing_entities.get(eid)
+        if isinstance(prev_raw, Mapping) and parse_yaml_light_state(
+            prev_raw
+        ) == parse_yaml_light_state(new_state):
+            # Keep unedited native attributes such as effect or rgbw_color.
+            merged[eid] = dict(prev_raw)
+        else:
+            merged[eid] = new_state
+    return merged
+
+
 def _read_scenes_yaml(path: Path) -> list[dict[str, Any]]:
     """Read scenes.yaml synchronously as a list of scene dicts."""
     if not path.exists():
@@ -251,25 +271,19 @@ def _read_scenes_yaml(path: Path) -> list[dict[str, Any]]:
         return []
     if not isinstance(loaded, list):
         raise HomeAssistantError("scenes.yaml must contain a list of scenes")
-    return [dict(item) for item in loaded if isinstance(item, Mapping)]
+    result: list[dict[str, Any]] = []
+    for item in loaded:
+        if not isinstance(item, Mapping):
+            raise HomeAssistantError("scenes.yaml contains a non-mapping scene entry")
+        result.append(dict(item))
+    return result
 
 
 def _write_scenes_yaml(path: Path, scenes: list[dict[str, Any]]) -> None:
-    """Write scenes.yaml atomically in the same directory."""
+    """Write scenes.yaml atomically with fsync using Home Assistant's helper."""
     path.parent.mkdir(parents=True, exist_ok=True)
     rendered = yaml_util.dump(scenes)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(path.parent), prefix=".scenes.", suffix=".tmp"
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(rendered)
-        tmp_path.replace(path)
-    except Exception:
-        with contextlib.suppress(OSError):
-            tmp_path.unlink()
-        raise
+    write_utf8_file_atomic(str(path), rendered)
 
 
 class RoomSceneManager:
@@ -280,10 +294,18 @@ class RoomSceneManager:
         self.hass = hass
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._lock = asyncio.Lock()
+        self._area_locks: dict[str, asyncio.Lock] = {}
         self._areas: dict[str, RoomSceneMetadata] = {}
         self._active_scenes: dict[str, str] = {}
         # Pre-edit light snapshots keyed by (connection_id, area_id).
         self._previews: dict[tuple[int, str], dict[str, dict[str, Any]]] = {}
+
+    def _area_lock(self, area_id: str) -> asyncio.Lock:
+        lock = self._area_locks.get(area_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._area_locks[area_id] = lock
+        return lock
 
     async def async_load(self) -> None:
         """Load saved room scene metadata from storage."""
@@ -414,7 +436,7 @@ class RoomSceneManager:
         }
 
     def _assert_scene_belongs_to_area(self, scene_id: str, area_id: str) -> None:
-        """Reject edits or deletions targeting a scene assigned to another area."""
+        """Reject edits or deletions targeting a scene outside this area."""
         ent_reg = er.async_get(self.hass)
         entity_id = ent_reg.async_get_entity_id(
             SCENE_DOMAIN, HOMEASSISTANT_DOMAIN, scene_id
@@ -422,9 +444,9 @@ class RoomSceneManager:
         if entity_id is None:
             return
         entry = ent_reg.async_get(entity_id)
-        if entry is not None and entry.area_id and entry.area_id != area_id:
+        if entry is not None and entry.area_id != area_id:
             raise HomeAssistantError(
-                f"Scene {scene_id} belongs to another area ({entry.area_id})"
+                f"Scene {scene_id} does not belong to area {area_id}"
             )
 
     async def async_save_scene(  # noqa: PLR0913
@@ -438,15 +460,20 @@ class RoomSceneManager:
         connection_id: int | None = None,
     ) -> dict[str, Any]:
         """Create or update a native scene in scenes.yaml and update metadata."""
+        if not self.hass.services.has_service(SCENE_DOMAIN, SERVICE_RELOAD):
+            raise HomeAssistantError("Home Assistant scene reload is unavailable")
+
         async with self._lock:
             if scene_id is not None:
                 self._assert_scene_belongs_to_area(scene_id, area_id)
             yaml_scenes = await self._async_read_yaml()
+            previous_yaml = [dict(item) for item in yaml_scenes]
             target_id = scene_id or uuid.uuid4().hex
+            allowed_lights = set(area_leaf_light_ids(self.hass, area_id))
             entities_payload = {
                 eid: build_yaml_light_state(self.hass, eid, target)
                 for eid, target in lights.items()
-                if eid.startswith("light.") and not _is_light_group(self.hass, eid)
+                if eid in allowed_lights
             }
             new_entry: dict[str, Any] = {
                 CONF_ID: target_id,
@@ -456,14 +483,11 @@ class RoomSceneManager:
             updated = False
             for idx, existing in enumerate(yaml_scenes):
                 if str(existing.get(CONF_ID, "")) == target_id:
-                    # Preserve any entities not part of this editor payload.
-                    preserved = {
-                        eid: val
-                        for eid, val in (existing.get(CONF_ENTITIES) or {}).items()
-                        if isinstance(eid, str) and eid not in entities_payload
-                    }
+                    existing_entities = existing.get(CONF_ENTITIES) or {}
                     merged = {**existing, **new_entry}
-                    merged[CONF_ENTITIES] = {**preserved, **entities_payload}
+                    merged[CONF_ENTITIES] = _merge_yaml_entities(
+                        existing_entities, entities_payload
+                    )
                     yaml_scenes[idx] = merged
                     updated = True
                     break
@@ -478,6 +502,8 @@ class RoomSceneManager:
                 SCENE_DOMAIN, HOMEASSISTANT_DOMAIN, target_id
             )
             if entity_id is None:
+                await self._async_write_yaml(previous_yaml)
+                await self._async_reload_scenes()
                 raise HomeAssistantError(
                     "Home Assistant did not load the scene from scenes.yaml"
                 )
@@ -538,14 +564,18 @@ class RoomSceneManager:
     ) -> dict[str, Any]:
         """Save scene display order and cycle membership for an area."""
         async with self._lock:
-            cycle_set = set(cycle)
-            ordered_cycle = [eid for eid in order if eid in cycle_set]
-            for eid in cycle:
-                if eid not in ordered_cycle:
+            valid_ids = {
+                entry.entity_id for entry in _area_scene_entries(self.hass, area_id)
+            }
+            clean_order = [eid for eid in dict.fromkeys(order) if eid in valid_ids]
+            cycle_set = {eid for eid in cycle if eid in valid_ids}
+            ordered_cycle = [eid for eid in clean_order if eid in cycle_set]
+            for eid in dict.fromkeys(cycle):
+                if eid in valid_ids and eid not in ordered_cycle:
                     ordered_cycle.append(eid)
             self._areas[area_id] = RoomSceneMetadata(
-                order=list(dict.fromkeys(order)),
-                cycle=list(dict.fromkeys(ordered_cycle)),
+                order=clean_order,
+                cycle=ordered_cycle,
             )
             await self._async_save_metadata()
         return await self.async_list_area_scenes(area_id)
@@ -554,6 +584,9 @@ class RoomSceneManager:
         self, *, area_id: str, language: str = "en"
     ) -> dict[str, Any]:
         """Create the three tasteful starter scenes for a room in one batch."""
+        if not self.hass.services.has_service(SCENE_DOMAIN, SERVICE_RELOAD):
+            raise HomeAssistantError("Home Assistant scene reload is unavailable")
+
         lang = "fr" if language.lower().startswith("fr") else "en"
         area = ar.async_get(self.hass).async_get_area(area_id)
         area_name = area.name if area is not None else area_id
@@ -561,6 +594,7 @@ class RoomSceneManager:
 
         async with self._lock:
             yaml_scenes = await self._async_read_yaml()
+            previous_yaml = [dict(item) for item in yaml_scenes]
             created_ids: list[tuple[str, bool]] = []
             for preset in STARTER_PRESETS:
                 scene_id = uuid.uuid4().hex
@@ -592,13 +626,22 @@ class RoomSceneManager:
             await self._async_reload_scenes()
 
             ent_reg = er.async_get(self.hass)
+            registered: list[tuple[str, bool]] = []
             for scene_id, in_cycle in created_ids:
                 entity_id = ent_reg.async_get_entity_id(
                     SCENE_DOMAIN, HOMEASSISTANT_DOMAIN, scene_id
                 )
-                if entity_id is not None:
-                    ent_reg.async_update_entity(entity_id, area_id=area_id)
-                    self._update_area_membership(area_id, entity_id, in_cycle=in_cycle)
+                if entity_id is None:
+                    await self._async_write_yaml(previous_yaml)
+                    await self._async_reload_scenes()
+                    raise HomeAssistantError(
+                        "Home Assistant did not load the seeded scenes from scenes.yaml"
+                    )
+                registered.append((entity_id, in_cycle))
+
+            for entity_id, in_cycle in registered:
+                ent_reg.async_update_entity(entity_id, area_id=area_id)
+                self._update_area_membership(area_id, entity_id, in_cycle=in_cycle)
             await self._async_save_metadata()
 
         return await self.async_list_area_scenes(area_id)
@@ -626,17 +669,22 @@ class RoomSceneManager:
         lights: Mapping[str, Mapping[str, Any]],
     ) -> None:
         """Preview draft light states on the room, snapshotting on first call."""
-        key = (connection_id, area_id)
-        if key not in self._previews:
-            self._previews[key] = self._snapshot_area_lights(area_id)
-        await self._async_apply_light_targets(lights)
+        async with self._area_lock(area_id):
+            allowed = set(area_leaf_light_ids(self.hass, area_id))
+            scoped = {eid: target for eid, target in lights.items() if eid in allowed}
+            key = (connection_id, area_id)
+            if key not in self._previews:
+                self._previews[key] = self._snapshot_area_lights(area_id)
+            await self._async_apply_light_targets(scoped)
 
     async def async_restore_preview(self, *, connection_id: int, area_id: str) -> None:
         """Restore the pre-edit snapshot for one (connection, area)."""
-        snapshot = self._previews.pop((connection_id, area_id), None)
-        if not snapshot:
-            return
-        await self._async_apply_light_targets(snapshot)
+        async with self._area_lock(area_id):
+            snapshot = self._previews.get((connection_id, area_id))
+            if not snapshot:
+                return
+            await self._async_apply_light_targets(snapshot)
+            self._previews.pop((connection_id, area_id), None)
 
     def _snapshot_area_lights(self, area_id: str) -> dict[str, dict[str, Any]]:
         """Capture live state of all leaf lights in an area."""
@@ -716,24 +764,33 @@ class RoomSceneManager:
             await asyncio.gather(*tasks)
 
     def _ordered_existing_scenes(self, area_id: str) -> list[str]:
-        existing = [
-            entry.entity_id for entry in _area_scene_entries(self.hass, area_id)
-        ]
-        existing_set = set(existing)
+        entries = _area_scene_entries(self.hass, area_id)
         meta = self._meta(area_id)
-        ordered = [eid for eid in meta.order if eid in existing_set]
-        for eid in existing:
-            if eid not in ordered:
-                ordered.append(eid)
-        return ordered
+        order_index = {eid: idx for idx, eid in enumerate(meta.order)}
+
+        def _sort_key(entry: er.RegistryEntry) -> tuple[bool, int, str]:
+            state = self.hass.states.get(entry.entity_id)
+            name = (
+                (state.name if state is not None else None)
+                or entry.name
+                or entry.original_name
+                or entry.entity_id
+            )
+            return (
+                entry.platform != HOMEASSISTANT_DOMAIN,
+                order_index.get(entry.entity_id, len(meta.order)),
+                name.lower(),
+            )
+
+        return [entry.entity_id for entry in sorted(entries, key=_sort_key)]
 
     def _cycle_scenes(self, area_id: str) -> list[str]:
         existing_set = {
             entry.entity_id for entry in _area_scene_entries(self.hass, area_id)
         }
-        meta = self._meta(area_id)
-        cycle = [eid for eid in meta.cycle if eid in existing_set]
-        return cycle or self._ordered_existing_scenes(area_id)
+        if area_id in self._areas:
+            return [eid for eid in self._areas[area_id].cycle if eid in existing_set]
+        return self._ordered_existing_scenes(area_id)
 
     async def _async_check_control_permission(
         self, context: Context | None, entity_ids: list[str]
@@ -742,7 +799,9 @@ class RoomSceneManager:
         if context is None or context.user_id is None:
             return
         user = await self.hass.auth.async_get_user(context.user_id)
-        if user is None or user.is_admin:
+        if user is None:
+            raise Unauthorized(context=context)
+        if user.is_admin:
             return
         for eid in entity_ids:
             if not user.permissions.check_entity(eid, POLICY_CONTROL):
@@ -754,60 +813,79 @@ class RoomSceneManager:
         self, area_id: str, context: Context | None = None
     ) -> None:
         """Turn room off if any leaf light is on, else activate default scene."""
-        leaf_lights = area_leaf_light_ids(self.hass, area_id)
-        any_on = any(
-            (st := self.hass.states.get(eid)) is not None and st.state == STATE_ON
-            for eid in leaf_lights
-        )
-        if any_on:
-            if leaf_lights:
+        async with self._area_lock(area_id):
+            leaf_lights = area_leaf_light_ids(self.hass, area_id)
+            any_on = any(
+                (st := self.hass.states.get(eid)) is not None and st.state == STATE_ON
+                for eid in leaf_lights
+            )
+            if any_on:
+                if leaf_lights:
+                    await self._async_check_control_permission(context, leaf_lights)
+                    await self.hass.services.async_call(
+                        "light",
+                        SERVICE_TURN_OFF,
+                        {ATTR_ENTITY_ID: leaf_lights},
+                        blocking=True,
+                        context=context,
+                    )
+                self._active_scenes.pop(area_id, None)
+                return
+
+            scenes = self._ordered_existing_scenes(area_id)
+            if scenes:
+                await self._async_activate_scene_locked(
+                    area_id, scenes[0], context=context
+                )
+            elif leaf_lights:
                 await self._async_check_control_permission(context, leaf_lights)
                 await self.hass.services.async_call(
                     "light",
-                    SERVICE_TURN_OFF,
+                    SERVICE_TURN_ON,
                     {ATTR_ENTITY_ID: leaf_lights},
                     blocking=True,
                     context=context,
                 )
-            self._active_scenes.pop(area_id, None)
-            return
-
-        scenes = self._ordered_existing_scenes(area_id)
-        if scenes:
-            await self.async_room_set_scene(area_id, scenes[0], context=context)
-        elif leaf_lights:
-            await self._async_check_control_permission(context, leaf_lights)
-            await self.hass.services.async_call(
-                "light",
-                SERVICE_TURN_ON,
-                {ATTR_ENTITY_ID: leaf_lights},
-                blocking=True,
-                context=context,
-            )
 
     async def async_room_cycle(
         self, area_id: str, context: Context | None = None
     ) -> None:
         """Advance to the next scene in the room's cycle list."""
-        cycle = self._cycle_scenes(area_id)
-        if not cycle:
-            return
-        leaf_lights = area_leaf_light_ids(self.hass, area_id)
-        any_on = any(
-            (st := self.hass.states.get(eid)) is not None and st.state == STATE_ON
-            for eid in leaf_lights
-        )
-        current = self._active_scenes.get(area_id)
-        if not any_on or current not in cycle:
-            target = cycle[0]
-        else:
-            target = cycle[(cycle.index(current) + 1) % len(cycle)]
-        await self.async_room_set_scene(area_id, target, context=context)
+        async with self._area_lock(area_id):
+            cycle = self._cycle_scenes(area_id)
+            if not cycle:
+                return
+            leaf_lights = area_leaf_light_ids(self.hass, area_id)
+            any_on = any(
+                (st := self.hass.states.get(eid)) is not None and st.state == STATE_ON
+                for eid in leaf_lights
+            )
+            current = self._active_scenes.get(area_id)
+            if not any_on or current not in cycle:
+                target = cycle[0]
+            else:
+                target = cycle[(cycle.index(current) + 1) % len(cycle)]
+            await self._async_activate_scene_locked(area_id, target, context=context)
 
     async def async_room_set_scene(
         self, area_id: str, entity_id: str, context: Context | None = None
     ) -> None:
-        """Activate a scene and record it as active for the room."""
+        """Activate a scene in the room and record it as active."""
+        if ar.async_get(self.hass).async_get_area(area_id) is None:
+            raise HomeAssistantError(f"Unknown area: {area_id}")
+        area_scenes = {
+            entry.entity_id for entry in _area_scene_entries(self.hass, area_id)
+        }
+        if entity_id not in area_scenes:
+            raise HomeAssistantError(
+                f"Scene {entity_id} does not belong to area {area_id}"
+            )
+        async with self._area_lock(area_id):
+            await self._async_activate_scene_locked(area_id, entity_id, context=context)
+
+    async def _async_activate_scene_locked(
+        self, area_id: str, entity_id: str, context: Context | None = None
+    ) -> None:
         await self._async_check_control_permission(context, [entity_id])
         await self.hass.services.async_call(
             SCENE_DOMAIN,

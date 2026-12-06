@@ -1,6 +1,9 @@
 import { hassIndex } from "./hass-index";
 import { numeric } from "./home-view";
-import type { RoomScenesPayload } from "./room-scenes";
+import {
+  buildRoomSceneChips,
+  type RoomScenesPayload,
+} from "./room-scenes-core";
 import type {
   HassEntity,
   HassLike,
@@ -77,17 +80,9 @@ export function buildRoomLighting(
           data: { variables },
         }
       : null;
-  const areaScenes = inArea.filter((entity) =>
-    entity.entity_id.startsWith("scene."),
-  );
-  const sceneOrder = new Map(
-    (roomScenes?.scenes ?? []).map((scene, index) => [scene.entity_id, index]),
-  );
-  const orderedScenes = [...areaScenes].sort(
-    (a, b) =>
-      (sceneOrder.get(a.entity_id) ?? areaScenes.length) -
-      (sceneOrder.get(b.entity_id) ?? areaScenes.length),
-  );
+  const areaScenes = inArea
+    .filter((entity) => entity.entity_id.startsWith("scene."))
+    .map((scene) => ({ id: scene.entity_id, name: name(scene) }));
   const brightness = numeric(main.attributes.brightness);
   return {
     entityId: main.entity_id,
@@ -119,28 +114,14 @@ export function buildRoomLighting(
             label: name(main),
           }),
     activeSceneId: main.state === "on" ? (roomScenes?.active_scene_id ?? null) : null,
-    scenes: orderedScenes.map((scene) => ({
-      id: scene.entity_id,
-      name: name(scene),
-      action:
-        command(
-          { command: "set_scene", scene: scene.entity_id },
-          name(scene),
-        ) ??
-        (useClacamieu
-          ? {
-              domain: "clacamieu",
-              service: "room_set_scene",
-              entityId: scene.entity_id,
-              label: name(scene),
-              data: { area_id: areaId, entity_id: scene.entity_id },
-            }
-          : {
-              domain: "scene",
-              service: "turn_on",
-              entityId: scene.entity_id,
-              label: name(scene),
-            }),
-    })),
+    scenes: buildRoomSceneChips({
+      areaId,
+      roomName: hass.areas[areaId]?.name,
+      areaScenes,
+      roomScenes,
+      scriptAction: controller
+        ? (sceneId, label) => command({ command: "set_scene", scene: sceneId }, label)
+        : undefined,
+    }),
   };
 }

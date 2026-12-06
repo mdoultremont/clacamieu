@@ -13,6 +13,8 @@ from homeassistant.components.light import (
     ATTR_MIN_COLOR_TEMP_KELVIN,
     ATTR_SUPPORTED_COLOR_MODES,
 )
+from homeassistant.core import Context
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.util import yaml as yaml_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -34,6 +36,12 @@ if TYPE_CHECKING:
     from homeassistant.helpers import area_registry as ar
     from homeassistant.helpers import entity_registry as er
     from pytest_homeassistant_custom_component.typing import WebSocketGenerator
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config_dir(hass: HomeAssistant, tmp_path: Path) -> None:
+    """Keep scenes.yaml writes isolated in tmp_path rather than site-packages."""
+    hass.config.config_dir = str(tmp_path)
 
 
 async def _setup_dashboard(hass: HomeAssistant) -> MockConfigEntry:
@@ -446,3 +454,208 @@ async def test_room_toggle_cycle_and_set_scene_services(
         DOMAIN, SERVICE_ROOM_TOGGLE, {"area_id": area.id}, blocking=True
     )
     assert calls[-1] == ("light", "turn_off", {"entity_id": [lamp.entity_id]})
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_rollback_when_scene_reload_does_not_load_scenes_yaml(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+    tmp_path: Path,
+) -> None:
+    """Save and seed roll back scenes.yaml when HA does not register the scene."""
+    await _setup_dashboard(hass)
+    area = area_registry.async_get_or_create("Hallway")
+    # Register a no-op reload (simulating missing `scene: !include scenes.yaml`).
+    hass.services.async_register("scene", "reload", lambda _call: None)
+
+    seeded = await _ws(
+        hass,
+        hass_ws_client,
+        {"type": "clacamieu/scenes/seed_defaults", "area_id": area.id},
+    )
+    assert not seeded["success"]
+    scenes_file = tmp_path / "scenes.yaml"
+    assert yaml_util.load_yaml(str(scenes_file)) == []
+
+    saved = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/scenes/save",
+            "area_id": area.id,
+            "name": "Orphan",
+            "lights": {},
+        },
+    )
+    assert not saved["success"]
+    assert yaml_util.load_yaml(str(scenes_file)) == []
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_preserve_unedited_native_attributes_and_block_global_scenes(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    tmp_path: Path,
+) -> None:
+    """Rename preserves unedited native attributes; unassigned scenes stay protected."""
+    await _setup_dashboard(hass)
+    _register_scene_reload_mock(hass, entity_registry)
+
+    area = area_registry.async_get_or_create("Study")
+    lamp = entity_registry.async_get_or_create("light", "test", "strip")
+    entity_registry.async_update_entity(lamp.entity_id, area_id=area.id)
+    hass.states.async_set(
+        lamp.entity_id, "on", {ATTR_SUPPORTED_COLOR_MODES: ["hs", "color_temp"]}
+    )
+
+    # Pre-seed a room scene with extra native attributes and an unassigned global scene.
+    scenes_file = tmp_path / "scenes.yaml"
+    scenes_file.write_text(
+        yaml_util.dump(
+            [
+                {
+                    "id": "study_fx",
+                    "name": "Study FX",
+                    "entities": {
+                        lamp.entity_id: {
+                            "state": "on",
+                            "brightness": 128,
+                            "effect": "candle",
+                        },
+                        "switch.desk_fan": {"state": "on"},
+                    },
+                },
+                {
+                    "id": "global_goodnight",
+                    "name": "Goodnight",
+                    "entities": {lamp.entity_id: {"state": "off"}},
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    await hass.services.async_call("scene", "reload", blocking=True)
+    study_ent = entity_registry.async_get_entity_id(
+        "scene", "homeassistant", "study_fx"
+    )
+    assert study_ent is not None
+    entity_registry.async_update_entity(study_ent, area_id=area.id)
+
+    # Rename-only save preserves effect and non-light switch.
+    renamed = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/scenes/save",
+            "area_id": area.id,
+            "scene_id": "study_fx",
+            "name": "Study Renamed",
+            "in_cycle": True,
+            "lights": {lamp.entity_id: {"on": True, "brightness_pct": 50}},
+        },
+    )
+    assert renamed["success"]
+    on_disk = yaml_util.load_yaml(str(scenes_file))
+    fx_entry = next(item for item in on_disk if item["id"] == "study_fx")
+    assert fx_entry["entities"][lamp.entity_id]["effect"] == "candle"
+    assert fx_entry["entities"]["switch.desk_fan"] == {"state": "on"}
+
+    # Unassigned global scene (area_id=None) cannot be deleted from Study.
+    blocked = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/scenes/delete",
+            "area_id": area.id,
+            "scene_id": "global_goodnight",
+        },
+    )
+    assert not blocked["success"]
+
+
+@pytest.mark.usefixtures("recorder_mock", "enable_custom_integrations")
+async def test_service_isolation_empty_cycle_and_fail_closed_auth(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Services reject unknown users, cross-area scenes, and honor empty cycle."""
+    await _setup_dashboard(hass)
+    _register_scene_reload_mock(hass, entity_registry)
+    calls = _register_light_and_scene_calls(hass)
+
+    living = area_registry.async_get_or_create("Living")
+    bedroom = area_registry.async_get_or_create("Bedroom")
+    living_lamp = entity_registry.async_get_or_create("light", "test", "lv")
+    bedroom_lamp = entity_registry.async_get_or_create("light", "test", "bd")
+    entity_registry.async_update_entity(living_lamp.entity_id, area_id=living.id)
+    entity_registry.async_update_entity(bedroom_lamp.entity_id, area_id=bedroom.id)
+    hass.states.async_set(
+        living_lamp.entity_id, "on", {ATTR_SUPPORTED_COLOR_MODES: ["color_temp"]}
+    )
+    hass.states.async_set(
+        bedroom_lamp.entity_id, "on", {ATTR_SUPPORTED_COLOR_MODES: ["color_temp"]}
+    )
+
+    seeded = await _ws(
+        hass,
+        hass_ws_client,
+        {"type": "clacamieu/scenes/seed_defaults", "area_id": living.id},
+    )
+    living_scenes = [s["entity_id"] for s in seeded["result"]["scenes"]]
+
+    # Preview ignores out-of-area lights.
+    calls.clear()
+    await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/scenes/preview",
+            "area_id": living.id,
+            "lights": {
+                bedroom_lamp.entity_id: {"on": False},
+            },
+        },
+    )
+    assert calls == []
+
+    # room_set_scene rejects a scene belonging to another area.
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_ROOM_SET_SCENE,
+            {"area_id": bedroom.id, "entity_id": living_scenes[0]},
+            blocking=True,
+        )
+
+    # Unknown user_id fails closed with Unauthorized.
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            SERVICE_ROOM_TOGGLE,
+            {"area_id": living.id},
+            blocking=True,
+            context=Context(user_id="deleted-user-id"),
+        )
+
+    # Explicitly empty cycle makes room_cycle a no-op.
+    reordered = await _ws(
+        hass,
+        hass_ws_client,
+        {
+            "type": "clacamieu/scenes/reorder",
+            "area_id": living.id,
+            "order": living_scenes,
+            "cycle": [],
+        },
+    )
+    assert reordered["success"]
+    calls.clear()
+    await hass.services.async_call(
+        DOMAIN, SERVICE_ROOM_CYCLE, {"area_id": living.id}, blocking=True
+    )
+    assert calls == []
