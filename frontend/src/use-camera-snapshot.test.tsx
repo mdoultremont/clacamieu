@@ -30,7 +30,11 @@ function Still({ picture }: { picture: string | null }) {
     (path) => `https://example.test${path}`,
   );
   return (
-    <div ref={ref} data-unavailable={snapshot.unavailable} data-stale={snapshot.staleSince}>
+    <div
+      ref={ref}
+      data-unavailable={snapshot.unavailable}
+      data-stale={snapshot.staleSince}
+    >
       {snapshot.src && (
         <img
           src={snapshot.src}

@@ -92,6 +92,49 @@ function LineText({ icon: Icon, text }: { icon: LucideIcon; text: string }) {
   );
 }
 
+export function SecurityNotices({
+  security,
+  language,
+}: {
+  security: SecurityView;
+  language: string;
+}) {
+  const t = messages(language);
+  const { triggeredAlarms, detectors, leaks } = security;
+  const urgent = detectors.sensors
+    .filter((sensor) => sensor.active)
+    .map(
+      (sensor) =>
+        `${t.detectorAlerts[sensor.deviceClass as keyof typeof t.detectorAlerts]} · ${sensor.name}`,
+    );
+  urgent.unshift(...triggeredAlarms.map((alarm) => alarm.label));
+  if (leaks.alert) urgent.push(leaks.stateSummary);
+  const missing = [...detectors.sensors, ...leaks.sensors]
+    .filter((sensor) => !sensor.available)
+    .map((sensor) => sensor.name);
+  if (!urgent.length && !missing.length) return null;
+  return (
+    <RouteLink
+      route={{ screen: "security" }}
+      className="block space-y-1 rounded-lg text-sm"
+    >
+      {urgent.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg bg-destructive/10 px-3 py-2 font-semibold text-destructive"
+        >
+          {urgent.join(" · ")}
+        </div>
+      )}
+      {missing.length > 0 && (
+        <div className="rounded-lg bg-muted px-3 py-2">
+          {t.securityUnavailable(missing.length)} · {missing.join(", ")}
+        </div>
+      )}
+    </RouteLink>
+  );
+}
+
 export function AlarmCard({
   summary,
   security,
@@ -102,25 +145,34 @@ export function AlarmCard({
   language: string;
 }) {
   const t = messages(language);
-  const alerts = [security.openings, security.leaks, security.detectors]
-    .filter((group) => group.alert);
   const { openings } = security;
   const open = openings.sensors.filter((sensor) => sensor.active);
   return (
     <StatusCard
       icon={summary.tone === "idle" ? Shield : ShieldCheck}
       tone={summary.tone}
-      title={`${t.alarmLabel} · ${summary.status}`}
-      description={security.alarm?.description}
+      title={
+        security.triggeredAlarms.some((alarm) => alarm.id === summary.id)
+          ? t.alarmLabel
+          : `${t.alarmLabel} · ${summary.status}`
+      }
+      description={
+        security.alarm?.id === summary.id ? security.alarm.description : null
+      }
       route={{ screen: "security" }}
       alert={
-        alerts.length > 0 && (
-          <span className="truncate">{alerts.map((group, index) => (
-            <Fragment key={index}>
-              {index > 0 && " · "}{group === openings && open.length === 1 ? t.namedOpening(open[0].name) : group.stateSummary}
-              {group.unavailableSummary && <span className="text-muted-foreground"> · {group.unavailableSummary}</span>}
-            </Fragment>
-          ))}</span>
+        openings.alert && (
+          <span className="truncate">
+            {open.length === 1
+              ? t.namedOpening(open[0].name)
+              : openings.stateSummary}
+            {openings.unavailableSummary && (
+              <span className="text-muted-foreground">
+                {" "}
+                · {openings.unavailableSummary}
+              </span>
+            )}
+          </span>
         )
       }
       info={

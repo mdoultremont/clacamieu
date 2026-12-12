@@ -4,6 +4,14 @@ import { crashFr } from "./crash";
 export const fr: Messages = {
   ...crashFr,
   cameras: "Caméras",
+  detectorAlerts: {
+    smoke: "Fumée",
+    gas: "Gaz",
+    carbon_monoxide: "Monoxyde de carbone",
+    safety: "Alerte",
+  },
+  staleImage: (time) =>
+    `Actualisation interrompue · Dernière image reçue à ${time}`,
   cameraLoading: "Chargement…",
   openings: "Ouvertures",
   leaks: "Fuites d'eau",
@@ -558,11 +566,8 @@ export const fr: Messages = {
     count === 0
       ? "Aucune lumière allumée"
       : `${count} lumière${count === 1 ? "" : "s"} allumée${count === 1 ? "" : "s"}`,
-  openingsClosed: (count) =>
-    `${count} ouverture${count === 1 ? "" : "s"} fermée${count === 1 ? "" : "s"}`,
   namedOpening: (name) => `${name} ouverte`,
   openingsOpen: (count) => `${count} ouverte${count === 1 ? "" : "s"}`,
-  noLeak: "aucune fuite",
   leak: "fuite détectée",
   arm: "Armer",
   disarm: "Désarmer",

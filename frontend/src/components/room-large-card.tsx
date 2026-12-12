@@ -42,7 +42,7 @@ export function RoomLargeCard({
   const footer = buildLargeCardFooter(room, today, language);
   const { status, co2 } = room;
   return (
-    <Tray className="relative">
+    <Tray className="relative col-span-2">
       <RouteLink
         route={{ screen: "room", areaId: room.id }}
         aria-label={t.openRoom(room.name)}

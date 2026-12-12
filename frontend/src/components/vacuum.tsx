@@ -1,3 +1,4 @@
+import { staleImage } from "./stale-image";
 import {
   Bot,
   Check,
@@ -775,7 +776,7 @@ function PlainMap({
   const picture = useCameraSnapshot(camera.picture, ref);
   return (
     <Section title={t.vacuumMap}>
-      <Tray>
+      <Tray alert={staleImage(picture.staleSince, language)}>
         <button
           ref={ref}
           type="button"
@@ -817,7 +818,7 @@ function RoomMap({
   const zoom = useMapZoom(ref, picture.src !== null && !picture.unavailable);
   const [size, setSize] = useState<NaturalSize | null>(null);
   return (
-    <Tray>
+    <Tray alert={staleImage(picture.staleSince, language)}>
       <div
         ref={ref}
         className="tray-card relative overflow-hidden select-none"
@@ -955,7 +956,7 @@ function CleaningTray({
           <div
             className={cn(
               "grid gap-2",
-              view.settings.length > 1 && "grid-cols-2",
+              view.settings.length > 1 && "sm:grid-cols-2",
             )}
           >
             {view.settings.map((setting) => (
