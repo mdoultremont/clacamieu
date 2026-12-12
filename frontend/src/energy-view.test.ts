@@ -520,3 +520,48 @@ describe("elapsed comparison windows", () => {
     },
   );
 });
+
+it("keeps a zero grid reading when no device can supply a fallback", () => {
+  const view = buildEnergyView(
+    prefs,
+    {
+      current: { "sensor.grid": [point(0, 0)] },
+      previous: {},
+      metadata: [],
+    },
+    hass(),
+    "day",
+    now,
+  );
+  expect(view.kwh).toBe(0);
+  expect(view.cost).toBe(0);
+  expect(view.source).toBe("grid");
+  expect(view.buckets[0].kwh).toBe(0);
+});
+
+it("uses equivalent tariff units for the device fallback", () => {
+  const source = hass();
+  source.states["sensor.price"] = entity("sensor.price", "350", {
+    unit_of_measurement: "EUR/MWh",
+  });
+  const view = buildEnergyView(
+    {
+      energy_sources: [
+        {
+          type: "grid",
+          flow_from: [
+            { stat_energy_from: "a", number_energy_price: 0.35 },
+            { stat_energy_from: "b", entity_energy_price: "sensor.price" },
+          ],
+        },
+      ],
+      device_consumption: [{ stat_consumption: "meter" }],
+    },
+    { current: { meter: [point(0, 2)] }, previous: {}, metadata: [] },
+    source,
+    "day",
+    now,
+  );
+  expect(view.cost).toBeCloseTo(0.7);
+  expect(view.devices[0].cost).toBeCloseTo(0.7);
+});
