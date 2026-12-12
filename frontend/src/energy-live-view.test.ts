@@ -182,10 +182,10 @@ describe("live flow", () => {
   });
   it("requires a uniform tariff after unit conversion", () => {
     const { hass, sensor } = fixture([]);
-    sensor("sensor.price", "meter", "300", { unit_of_measurement: "EUR/MWh" });
+    sensor("sensor.price", "meter", "350", { unit_of_measurement: "EUR/MWh" });
     const mixed = {
       energy_sources: [
-        ...prefs.energy_sources!,
+        { ...prefs.energy_sources![0], number_energy_price: 0.35 },
         {
           type: "grid",
           stat_energy_from: "b",
@@ -193,7 +193,7 @@ describe("live flow", () => {
         },
       ],
     };
-    expect(resolveLivePricePerKwh(mixed, hass)).toBeCloseTo(0.3);
+    expect(resolveLivePricePerKwh(mixed, hass)).toBeCloseTo(0.35);
     hass.states["sensor.price"].state = "400";
     expect(resolveLivePricePerKwh(mixed, hass)).toBeNull();
   });
