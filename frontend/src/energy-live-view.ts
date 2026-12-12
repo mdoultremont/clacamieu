@@ -1,5 +1,6 @@
 import { cycleAppliances, type CycleState } from "./cycle-view";
 import {
+  commonEnergyPrice,
   energyPricePerKwh,
   energySources,
   type EnergyPrefs,
@@ -48,9 +49,7 @@ export function resolveLivePricePerKwh(
       sensor?.attributes.unit_of_measurement,
     );
   });
-  return prices.length && prices.every((price) => price === prices[0])
-    ? prices[0]
-    : null;
+  return commonEnergyPrice(prices);
 }
 
 export function computeNightlyBaseload(

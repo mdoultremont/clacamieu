@@ -21,6 +21,7 @@ from homeassistant.components.recorder.statistics import (
     get_last_statistics,
     statistics_during_period,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -251,8 +252,9 @@ def state_value(state: Any, source: MeterSource) -> float | None:
     if state is None or state.state in {"unknown", "unavailable"}:
         return None
     try:
-        value = source.spec.normalize(float(state.state), source.unit)
-    except (TypeError, ValueError):
+        unit = state.attributes.get("unit_of_measurement", source.unit)
+        value = source.spec.normalize(float(state.state), unit)
+    except (HomeAssistantError, TypeError, ValueError):
         return None
     return value if value >= 0 else None
 

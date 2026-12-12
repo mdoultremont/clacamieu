@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
+import year from "../../tests/energy-year.json";
 import {
   buildEnergyView,
   energyRange,
   type EnergyHistory,
   type EnergyPrefs,
+  type EnergyPeriod,
   type StatisticPoint,
 } from "./energy-view";
 import type { HassEntity, HassLike } from "./types";
@@ -519,4 +521,211 @@ describe("elapsed comparison windows", () => {
       expect(new Date(window.previousEnd).toISOString()).toBe(end);
     },
   );
+});
+
+it("keeps a zero grid reading when no device can supply a fallback", () => {
+  const view = buildEnergyView(
+    prefs,
+    {
+      current: { "sensor.grid": [point(0, 0)] },
+      previous: {},
+      metadata: [],
+    },
+    hass(),
+    "day",
+    now,
+  );
+  expect(view.kwh).toBe(0);
+  expect(view.cost).toBe(0);
+  expect(view.source).toBe("grid");
+  expect(view.buckets[0].kwh).toBe(0);
+});
+
+it("uses equivalent tariff units for the device fallback", () => {
+  const source = hass();
+  source.states["sensor.price"] = entity("sensor.price", "350", {
+    unit_of_measurement: "EUR/MWh",
+  });
+  const view = buildEnergyView(
+    {
+      energy_sources: [
+        {
+          type: "grid",
+          flow_from: [
+            { stat_energy_from: "a", number_energy_price: 0.35 },
+            { stat_energy_from: "b", entity_energy_price: "sensor.price" },
+          ],
+        },
+      ],
+      device_consumption: [{ stat_consumption: "meter" }],
+    },
+    { current: { meter: [point(0, 2)] }, previous: {}, metadata: [] },
+    source,
+    "day",
+    now,
+  );
+  expect(view.cost).toBeCloseTo(0.7);
+  expect(view.devices[0].cost).toBeCloseTo(0.7);
+});
+
+it("matches the Brussels meter year at each comparable period close", () => {
+  const source = hass();
+  source.states["sensor.peak"] = entity("sensor.peak", "350", {
+    unit_of_measurement: "EUR/MWh",
+  });
+  source.states["sensor.off"] = entity("sensor.off", "0.00018", {
+    unit_of_measurement: "EUR/Wh",
+  });
+  const tariffs = {
+    energy_sources: [
+      {
+        type: "grid",
+        flow_from: [
+          { stat_energy_from: "peak", entity_energy_price: "sensor.peak" },
+          { stat_energy_from: "off", entity_energy_price: "sensor.off" },
+        ],
+      },
+    ],
+  };
+  const clock = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hour: "2-digit",
+    hourCycle: "h23",
+  });
+  const hour = 3_600_000;
+  const first = Date.parse(year.start);
+  const readings = year.hourlyWh;
+  const hours = Array.from({ length: 8760 }, (_, i) => {
+    const start = first + i * hour;
+    const localHour = Number(clock.format(start));
+    const peak = localHour >= 7 && localHour < 22;
+    const wh = readings[i % readings.length];
+    const cents = peak ? year.peakCents : year.offPeakCents;
+    return { start, end: start + hour, localHour, wh, peak, cents };
+  });
+  const days: (typeof hours)[] = [];
+  for (const row of hours) {
+    if (row.localHour === 0) days.push([]);
+    days.at(-1)!.push(row);
+  }
+  expect(days).toHaveLength(365);
+  expect(hours.at(-1)!.end).toBe(Date.parse(year.end));
+
+  function points(buckets: (typeof hours)[], peak?: boolean) {
+    return buckets.map((bucket) => ({
+      start: bucket[0].start,
+      end: bucket.at(-1)!.end,
+      change:
+        bucket.reduce(
+          (sum, row) =>
+            sum + (peak === undefined || row.peak === peak ? row.wh : 0),
+          0,
+        ) / 1000,
+    }));
+  }
+
+  function compare(period: EnergyPeriod, buckets: (typeof hours)[]) {
+    const rows = buckets.flat();
+    const at = new Date(rows.at(-1)!.end - 1);
+    const wh = rows.reduce((sum, row) => sum + row.wh, 0);
+    const cost = rows.reduce((sum, row) => sum + row.wh * row.cents, 0);
+    const view = buildEnergyView(
+      tariffs,
+      {
+        current: { peak: points(buckets, true), off: points(buckets, false) },
+        previous: {},
+        metadata: [],
+      },
+      source,
+      period,
+      at,
+    );
+    expect(view.buckets.map((bucket) => bucket.start)).toEqual(
+      buckets.map((bucket) => bucket[0].start),
+    );
+    expect(view.buckets.at(-1)!.end).toBe(rows.at(-1)!.end);
+    expect(view.partial).toBe(false);
+    expect(view.kwh).toBeCloseTo(wh / 1000, 8);
+    expect(view.cost).toBeCloseTo(cost / 100_000, 8);
+    return view;
+  }
+
+  const months: (typeof hours)[] = [];
+  let monthStart = 0;
+  days.forEach((day, i) => {
+    compare(
+      "day",
+      day.map((row) => [row]),
+    );
+    // Only Sundays align Maison's seven calendar days with Energy's civil week.
+    const date = new Date(Date.UTC(2026, 0, i + 1));
+    if (date.getUTCDay() === 0 && i >= 6)
+      compare("week", days.slice(i - 6, i + 1));
+    date.setUTCDate(date.getUTCDate() + 1);
+    if (date.getUTCDate() === 1) {
+      const month = days.slice(monthStart, i + 1);
+      compare("month", month);
+      months.push(month.flat());
+      monthStart = i + 1;
+    }
+  });
+  // Omit just the second 02:00 on the long day. The first is still billable.
+  const autumn = days.find((day) => day.length === 25)!;
+  const retained = autumn.filter((_, i) => i !== 3).map((row) => [row]);
+  const partial = buildEnergyView(
+    tariffs,
+    {
+      current: { peak: points(retained, true), off: points(retained, false) },
+      previous: {},
+      metadata: [],
+    },
+    source,
+    "day",
+    new Date(autumn.at(-1)!.end - 1),
+  );
+  expect(partial.partial).toBe(true);
+  expect(partial.buckets[2].kwh).toBe(autumn[2].wh / 1000);
+  expect(partial.buckets[3].kwh).toBeNull();
+  expect(partial.kwh).toBeCloseTo(11.455 - autumn[3].wh / 1000, 8);
+  expect(partial.cost).toBeCloseTo(3.39045 - autumn[3].wh * 0.00018, 8);
+
+  const annual = compare("year", months);
+  expect(annual.kwh).toBeCloseTo(4012.89, 6);
+  expect(annual.cost).toBeCloseTo(1148.2926, 6);
+
+  // With only a current price, Maison estimates the whole period at that price.
+  const fallback = buildEnergyView(
+    {
+      energy_sources: [
+        {
+          type: "grid",
+          stat_energy_from: "grid",
+          entity_energy_price: "sensor.off",
+        },
+      ],
+      device_consumption: [
+        { stat_consumption: "main" },
+        { stat_consumption: "branch", included_in_stat: "main" },
+        { stat_consumption: "leaf", included_in_stat: "branch" },
+      ],
+    },
+    {
+      current: {
+        main: points(months),
+        branch: points(months, true),
+        leaf: points(months, true).map((row) => ({
+          ...row,
+          change: row.change / 2,
+        })),
+      },
+      previous: {},
+      metadata: [],
+    },
+    source,
+    "year",
+    new Date(Date.parse(year.end) - 1),
+  );
+  expect(fallback.source).toBe("devices");
+  expect(fallback.kwh).toBeCloseTo(4012.89, 6);
+  expect(fallback.cost).toBeCloseTo(722.3202, 6);
 });

@@ -147,6 +147,19 @@ export function energyPricePerKwh(
   );
 }
 
+export function commonEnergyPrice(prices: (number | null)[]): number | null {
+  const first = prices[0];
+  if (first == null) return null;
+  // Converting an equivalent tariff from Wh or MWh can round one digit away.
+  return prices.every(
+    (price) =>
+      price !== null &&
+      Math.abs(price - first) <= Number.EPSILON * Math.abs(first),
+  )
+    ? first
+    : null;
+}
+
 export function buildEnergyView(
   prefs: EnergyPrefs,
   statistics: EnergyHistory,
@@ -158,7 +171,7 @@ export function buildEnergyView(
   const range = energyRange(period, now, timeZone);
   const { flows, deviceIds, gridIds } = energySources(prefs);
   // An imported grid statistic can be configured yet empty or stuck at zero.
-  const gridHasReadings = gridIds.some((id) =>
+  const gridHasUsage = gridIds.some((id) =>
     [
       ...(statistics.current[id] ?? []),
       ...(statistics.previous[id] ?? []),
@@ -173,7 +186,12 @@ export function buildEnergyView(
   const topLevelIds = deviceIds.filter(
     (id) => !deviceIds.includes(parents.get(id) ?? ""),
   );
-  const totalIds = gridHasReadings ? gridIds : topLevelIds;
+  const hasCurrentReading = (id: string) =>
+    consumption(statistics.current, id, range.start, range.end) !== null;
+  const useGrid =
+    gridHasUsage ||
+    (gridIds.some(hasCurrentReading) && !topLevelIds.some(hasCurrentReading));
+  const totalIds = useGrid ? gridIds : topLevelIds;
   const totals = totalIds.map((id) =>
     consumption(statistics.current, id, range.start, range.end),
   );
@@ -200,13 +218,9 @@ export function buildEnergyView(
         )
       : numeric(flow.number_energy_price);
   });
-  const devicePrice =
-    prices.length &&
-    prices.every((price) => price !== null && price === prices[0])
-      ? prices[0]
-      : null;
+  const devicePrice = commonEnergyPrice(prices);
   const cost =
-    gridHasReadings &&
+    useGrid &&
     prices.every((price) => price !== null) &&
     totals.every((value) => value !== null)
       ? sum(
@@ -220,7 +234,7 @@ export function buildEnergyView(
             return value === null ? null : value * prices[i]!;
           }),
         )
-      : !gridHasReadings && kwh !== null && devicePrice !== null
+      : !useGrid && kwh !== null && devicePrice !== null
         ? kwh * devicePrice
         : null;
   const deviceName = (id: string) =>
@@ -264,7 +278,7 @@ export function buildEnergyView(
   });
   return {
     configured: totalIds.length > 0,
-    source: gridHasReadings ? "grid" : "devices",
+    source: useGrid ? "grid" : "devices",
     watts: sum(
       plugPowerEntities(hass).map((entity) => watts(hass, entity.entity_id)),
     ),

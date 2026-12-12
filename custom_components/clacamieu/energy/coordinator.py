@@ -111,6 +111,12 @@ class MeterSourceRuntime:
         if self.source.spec.mode is SourceMode.RATE:
             self._merge_rate_history(history.samples, full=full)
             self._rebase_live_rate_samples()
+        elif (
+            history.samples
+            and self._closed_samples
+            and history.samples[0].at > self._closed_samples[-1].at + timedelta(hours=1)
+        ):
+            self._closed_samples = history.samples
         else:
             merged = {sample.at: sample for sample in self._closed_samples}
             merged.update({sample.at: sample for sample in history.samples})
