@@ -232,43 +232,48 @@ describe("RoomCard heating chip and drawer", () => {
     expect(largeChip.parentElement?.className).toContain("items-end");
   });
 
-  it("renders Home favorite rooms as full-width cards even when configured as small", async () => {
-    const hass = fixture();
-    const homeConfig: DashboardConfig = {
-      home_cards: [{ id: "rooms", type: "rooms", area_ids: ["clara"] }],
-      rooms: [{ area_id: "clara", size: "small" }],
-    };
-    const view = buildHomeView(hass, homeConfig, new Date());
+  it.each(["small", "large", undefined] as const)(
+    "preserves heating controls on Home with room size %s",
+    async (size) => {
+      const hass = fixture();
+      const homeConfig: DashboardConfig = {
+        home_cards: [{ id: "rooms", type: "rooms", area_ids: ["clara"] }],
+        rooms: [{ area_id: "clara", size }],
+      };
+      const view = buildHomeView(hass, homeConfig, new Date());
 
-    container = document.createElement("div");
-    portal = document.createElement("div");
-    document.body.append(container, portal);
-    root = createRoot(container);
+      container = document.createElement("div");
+      portal = document.createElement("div");
+      document.body.append(container, portal);
+      root = createRoot(container);
 
-    await act(async () =>
-      root.render(
-        <PortalContainerContext value={portal}>
-          <Home
-            view={view}
-            now={new Date()}
-            hass={hass}
-            language="fr"
-            security={buildSecurityView(hass, homeConfig)}
-            vacuum={homeVacuumSummary(hass, homeConfig)}
-            isBusy={() => false}
-            onAction={vi.fn()}
-          />
-        </PortalContainerContext>,
-      ),
-    );
+      await act(async () =>
+        root.render(
+          <PortalContainerContext value={portal}>
+            <Home
+              view={view}
+              now={new Date()}
+              hass={hass}
+              language="fr"
+              security={buildSecurityView(hass, homeConfig)}
+              vacuum={homeVacuumSummary(hass, homeConfig)}
+              isBusy={() => false}
+              onAction={vi.fn()}
+            />
+          </PortalContainerContext>,
+        ),
+      );
 
-    expect(container.querySelector(".grid-cols-2")).toBeNull();
-    const chip = container.querySelector(
-      'button[aria-label^="Régler le chauffage dans Chambre Clara"]',
-    )!;
-    expect(chip).not.toBeNull();
-    expect(chip.parentElement?.className).toContain("items-end");
-  });
+      expect(container.querySelector(".grid-cols-2")).not.toBeNull();
+      const chip = container.querySelector(
+        'button[aria-label^="Régler le chauffage dans Chambre Clara"]',
+      )!;
+      expect(chip).not.toBeNull();
+      expect(chip.parentElement?.className).toContain(
+        size === "large" ? "items-end" : "flex-wrap",
+      );
+    },
+  );
 });
 
 describe("Room page heating section", () => {

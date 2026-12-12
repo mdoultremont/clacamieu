@@ -94,6 +94,19 @@ export function securityFixture(): HassLike {
 }
 
 describe("security view", () => {
+  it("reports a secondary alarm once even with no Home alarm card", () => {
+    const hass = securityFixture();
+    const id = "alarm_control_panel.second";
+    hass.states[id] = {
+      ...hass.states["alarm_control_panel.example"],
+      entity_id: id,
+      attributes: { friendly_name: "Annex" },
+      state: "triggered",
+    };
+    expect(
+      buildSecurityView(hass, { ...config, home_cards: [] }).triggeredAlarms,
+    ).toEqual([{ id, label: "Alarme déclenchée · Annex" }]);
+  });
   it("derives Alarmo state, actor, supported modes and confirmations", () => {
     const view = buildSecurityView(securityFixture(), config);
     expect(view.alarm).toMatchObject({

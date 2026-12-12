@@ -2,11 +2,15 @@ import { WeatherIcon } from "./weather-icon";
 import { lazy, Suspense, useId, type ReactNode } from "react";
 import { messages } from "../i18n";
 import type { HassLike, HomeView, HomeCardView, ServiceAction } from "../types";
-import { AlarmCard, PowerCard, VacuumCard } from "./home-status";
+import {
+  AlarmCard,
+  PowerCard,
+  SecurityNotices,
+  VacuumCard,
+} from "./home-status";
 import type { SecurityView } from "../security-view";
 import type { homeVacuumSummary } from "../home-vacuum-summary";
-import { useRoomsEnergyToday } from "./room-grid";
-import { RoomLargeCard } from "./room-large-card";
+import { RoomGrid, useRoomsEnergyToday } from "./room-grid";
 import { hasHomeContent } from "../room-card";
 import { cn } from "cn";
 
@@ -56,6 +60,7 @@ export function Home({
             </div>
           )}
         </div>
+        <SecurityNotices security={props.security} language={props.language} />
         {view.cycleAppliances.length > 0 && (
           <Suspense fallback={null}>
             <HomeCycles
@@ -138,18 +143,13 @@ function RoomsSection({
       }
       alert={toAirOut > 0}
     >
-      <div className="space-y-2">
-        {rooms.map((room) => (
-          <RoomLargeCard
-            key={room.id}
-            room={room}
-            today={today}
-            language={hass.language}
-            isBusy={isBusy}
-            onAction={onAction}
-          />
-        ))}
-      </div>
+      <RoomGrid
+        rooms={rooms}
+        today={today}
+        language={hass.language}
+        isBusy={isBusy}
+        onAction={onAction}
+      />
     </Section>
   );
 }

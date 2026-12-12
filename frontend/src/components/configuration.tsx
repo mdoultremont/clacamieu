@@ -18,7 +18,7 @@ import {
   type ConfigEditorAction,
 } from "../config-editor";
 import { numeric } from "../home-view";
-import { buildRoomCards, hasHomeContent, roomCardSize } from "../room-card";
+import { buildRoomCards, hasHomeContent } from "../room-card";
 import { numberFormatter, messages } from "../i18n";
 import {
   climateSensors,
@@ -687,15 +687,21 @@ function RoomOptions({
         </p>
         <Segmented
           aria-labelledby="room-size"
-          value={roomCardSize(hass, room)}
+          value={room.size ?? "automatic"}
           onValueChange={(size) =>
             dispatch({
               type: "edit-room",
-              room: { ...room, size: size as RoomCardSize },
+              room: {
+                ...room,
+                size: size === "automatic" ? undefined : (size as RoomCardSize),
+              },
             })
           }
           className="flex w-full"
         >
+          <SegmentedItem value="automatic" className="min-h-11">
+            {t.automatic}
+          </SegmentedItem>
           {roomCardSizes.map((size) => (
             <SegmentedItem key={size} value={size} className="min-h-11">
               {t.roomCardSizes[size]}

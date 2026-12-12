@@ -174,8 +174,7 @@ describe("configuration flow", () => {
       Array.from(
         shadow.querySelectorAll('[role="dialog"] [data-slot="segmented-item"]'),
       ).find((item) => item.textContent === label) as HTMLButtonElement;
-    // Without a temperature reading the room defaults to a small tile.
-    expect(size("Small").getAttribute("aria-pressed")).toBe("true");
+    expect(size("Automatic").getAttribute("aria-pressed")).toBe("true");
     await act(async () => {
       size("Large").click();
     });

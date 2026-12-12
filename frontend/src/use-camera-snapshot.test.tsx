@@ -30,7 +30,11 @@ function Still({ picture }: { picture: string | null }) {
     (path) => `https://example.test${path}`,
   );
   return (
-    <div ref={ref} data-unavailable={snapshot.unavailable}>
+    <div
+      ref={ref}
+      data-unavailable={snapshot.unavailable}
+      data-stale={snapshot.staleSince}
+    >
       {snapshot.src && (
         <img
           src={snapshot.src}
@@ -88,11 +92,17 @@ describe("camera snapshot", () => {
   it("backs off to thirty then sixty seconds and recovers on a load", async () => {
     await mount();
     await fire("load");
+    const received = String(Date.now());
+    const stale = () => container.firstElementChild?.getAttribute("data-stale");
+    expect(stale()).toBeNull();
     const good = image()!.src;
     await wait(10_000);
     expect(image()!.src).not.toBe(good);
     await fire("error");
     expect(image()!.src).toBe(good);
+    expect(stale()).toBe(received);
+    await fire("load");
+    expect(stale()).toBe(received);
     await wait(29_999);
     expect(image()!.src).toBe(good);
     await wait(1);
@@ -103,8 +113,10 @@ describe("camera snapshot", () => {
     await wait(1);
     const retry = image()!.src;
     expect(retry).not.toBe(good);
+    expect(stale()).toBe(received);
     await fire("load");
     await wait(10_000);
+    expect(stale()).toBeNull();
     expect(image()!.src).not.toBe(retry);
   });
   it("refreshes every thirty seconds at most when the user saves data", async () => {

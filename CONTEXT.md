@@ -34,7 +34,7 @@ Native Home Assistant scenes (`scenes.yaml`) created, ordered, and edited per ro
 Its French name is Scènes de la pièce.
 
 **Room card size**
-An admin's choice, per room in Configure Maison, of Large (Grande) or Small (Petite). Without a choice, an indoor room with a temperature reading is Large and any other room is Small. On Pièces, a Large room shows as a full-width card with its temperature beside its name and, when the room measures CO₂, a CO₂ line with a meter, and a Small room as a tile under Other rooms (Autres pièces). Humidity and the other readings sit in the tray line of both. Home always shows rooms as full-width cards. Room cards of both sizes mark offline devices and a battery below 20 % at the end of their tray line.
+An admin's choice, per room in Configure Maison, of Large (Grande) or Small (Petite). On Pièces, without a choice, an indoor room with a temperature reading is Large and any other room is Small. On Pièces, a Large room shows as a full-width card with its temperature beside its name and, when the room measures CO₂, a CO₂ line with a meter, and a Small room as a tile under Other rooms (Autres pièces). Humidity and the other readings sit in the tray line of both. Home uses small tiles unless the admin explicitly chose Large. It preserves the order of favorites. Room cards of both sizes mark offline devices and a battery below 20 % at the end of their tray line.
 Avoid: main room, featured room
 
 **Cycle appliance**

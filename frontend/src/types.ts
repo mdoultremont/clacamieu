@@ -81,7 +81,7 @@ export interface RoomConfig {
   temperature_entity_id?: string | null;
   humidity_entity_id?: string | null;
   co2_entity_id?: string | null;
-  /** The room card's size on Pièces; absent picks it from the room's climate. */
+  /** Automatic cards are compact on Home and follow the room climate on Pièces. */
   size?: RoomCardSize;
   /** The room page's elements in order, with how each one shows. */
   entities?: RoomEntityConfig[];
@@ -296,7 +296,7 @@ export interface HomeData {
     title: string;
     status: string;
     tone: Tone;
-    safety: { text: string; alert: boolean }[];
+    id: string | null;
     action: ServiceAction | null;
   } | null;
   vacuum: {
