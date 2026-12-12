@@ -232,11 +232,13 @@ describe("RoomCard heating chip and drawer", () => {
     expect(largeChip.parentElement?.className).toContain("items-end");
   });
 
-  it("renders Home favorite rooms as full-width cards even when configured as small", async () => {
+  it.each(["small", "large", undefined] as const)(
+    "preserves heating controls on Home with room size %s",
+    async (size) => {
     const hass = fixture();
     const homeConfig: DashboardConfig = {
       home_cards: [{ id: "rooms", type: "rooms", area_ids: ["clara"] }],
-      rooms: [{ area_id: "clara", size: "small" }],
+      rooms: [{ area_id: "clara", size }],
     };
     const view = buildHomeView(hass, homeConfig, new Date());
 
@@ -262,12 +264,12 @@ describe("RoomCard heating chip and drawer", () => {
       ),
     );
 
-    expect(container.querySelector(".grid-cols-2")).toBeNull();
+    expect(container.querySelector(".grid-cols-2")).not.toBeNull();
     const chip = container.querySelector(
       'button[aria-label^="Régler le chauffage dans Chambre Clara"]',
     )!;
     expect(chip).not.toBeNull();
-    expect(chip.parentElement?.className).toContain("items-end");
+    expect(chip.parentElement?.className).toContain(size === "large" ? "items-end" : "flex-wrap");
   });
 });
 
