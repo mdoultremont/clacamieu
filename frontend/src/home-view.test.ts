@@ -186,43 +186,20 @@ describe("home view", () => {
       weather: { temperature: "11.0", condition: "Cloudy" },
     });
   });
-  it("counts only available visible openings and moisture sensors", () => {
+  it("keeps alarm actions tied to the panel and its code requirement", () => {
     const hass = fixture();
     add(
       hass,
       entity("alarm_control_panel.example", "disarmed", { code_format: null }),
     );
-    add(hass, entity("binary_sensor.door", "off", { device_class: "door" }));
-    add(
-      hass,
-      entity("binary_sensor.window", "off", { device_class: "window" }),
-    );
-    add(
-      hass,
-      entity("binary_sensor.garage", "unavailable", {
-        device_class: "garage_door",
-      }),
-    );
-    add(
-      hass,
-      entity("binary_sensor.moisture", "off", { device_class: "moisture" }),
-    );
     expect(view(hass).alarm).toMatchObject({
       title: "Alarme désarmée",
-      safety: [
-        { text: "2 ouvertures fermées", alert: false },
-        { text: "aucune fuite", alert: false },
-      ],
+      id: "alarm_control_panel.example",
       action: { service: "alarm_arm_away" },
     });
-    hass.states["binary_sensor.window"].state = "on";
-    hass.states["binary_sensor.moisture"].state = "on";
     hass.states["alarm_control_panel.example"].state = "triggered";
     expect(view(hass).alarm).toMatchObject({
-      safety: [
-        { text: "1 ouverte", alert: true },
-        { text: "fuite détectée", alert: true },
-      ],
+      id: "alarm_control_panel.example",
       action: { service: "alarm_disarm" },
     });
     hass.states["alarm_control_panel.example"].attributes.code_format =

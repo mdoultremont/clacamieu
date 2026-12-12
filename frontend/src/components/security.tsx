@@ -1,3 +1,4 @@
+import { staleImage } from "./stale-image";
 import {
   Camera,
   ChevronDown,
@@ -244,13 +245,15 @@ function CameraStill({
   onOpen: () => void;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const { src, loaded, unavailable, onLoad, onError } = useCameraSnapshot(
-    camera.picture,
-    button,
-    (path) => hass.hassUrl?.(path) ?? path,
-  );
+  const { src, loaded, unavailable, onLoad, onError, staleSince } =
+    useCameraSnapshot(
+      camera.picture,
+      button,
+      (path) => hass.hassUrl?.(path) ?? path,
+    );
   return (
     <Tray
+      alert={staleImage(staleSince, hass.language)}
       info={!unavailable && <span className="truncate">{camera.name}</span>}
     >
       <button

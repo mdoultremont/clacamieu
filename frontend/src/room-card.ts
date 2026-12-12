@@ -136,16 +136,18 @@ export function hasDeviceMarks(room: RoomCard) {
 }
 
 /**
- * The saved size, or Large for an indoor room with a temperature reading.
+ * Only Pièces promotes an automatic tile to Large for indoor temperature.
  * The default follows the live reading, so a room whose sensor drops out
  * shows as Small until it reports again.
  */
-export function roomCardSize(
+function roomCardSize(
   hass: HassLike,
   room: RoomConfig,
-  temperature = numeric(resolveRoomSensors(hass, room)[0].entity?.state),
+  temperature: number | null,
+  screen: "home" | "rooms",
 ): RoomCardSize {
   if (room.size) return room.size;
+  if (screen === "home") return "small";
   const area = hass.areas[room.area_id];
   return temperature !== null && area && !isOutdoorArea(area, hass.floors)
     ? "large"
@@ -167,6 +169,7 @@ function buildRoomCard(
   controllers: ReadonlySet<string>,
   plugs: PlugReading[],
   health: DeviceHealth,
+  screen: "home" | "rooms",
 ): RoomCard | null {
   const area = hass.areas[room.area_id];
   if (!area) return null;
@@ -193,7 +196,7 @@ function buildRoomCard(
     name: area.name,
     icon: area.icon,
     lighting: buildRoomLighting(hass, area.area_id, controllers),
-    size: roomCardSize(hass, room, temperature),
+    size: roomCardSize(hass, room, temperature, screen),
     temperature: format(temperature, 1),
     humidity: format(humidity),
     co2:
@@ -224,11 +227,12 @@ export function buildRoomCards(
   hass: HassLike,
   config: DashboardConfig,
   controllers: ReadonlySet<string>,
+  screen: "home" | "rooms" = "rooms",
 ): RoomCard[] {
   const plugs = plugReadings(hass);
   const health = buildDeviceHealth(hass);
   return resolveDashboardConfig(hass, config).rooms.flatMap((room) => {
-    const card = buildRoomCard(hass, room, controllers, plugs, health);
+    const card = buildRoomCard(hass, room, controllers, plugs, health, screen);
     return card ? [card] : [];
   });
 }

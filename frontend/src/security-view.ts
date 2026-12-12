@@ -31,6 +31,7 @@ export interface SecuritySensorGroup {
   hidden: { id: string; name: string }[];
 }
 export interface SecurityView {
+  triggeredAlarms: { id: string; label: string }[];
   alarm: {
     id: string;
     title: string;
@@ -128,9 +129,19 @@ export function buildSecurityView(
         })),
     };
   };
+  const alarms = (domain.get("alarm_control_panel") ?? []).filter(visible);
   const changed = alarm ? Date.parse(alarm.last_changed) : NaN;
   const changedBy: unknown = alarm?.attributes.changed_by;
   return {
+    triggeredAlarms: alarms
+      .filter((entity) => entity.state === "triggered")
+      .map((entity) => ({
+        id: entity.entity_id,
+        label:
+          alarms.length > 1
+            ? `${t.alarm.triggered} · ${name(entity)}`
+            : t.alarm.triggered,
+      })),
     alarm: alarm
       ? {
           id: alarm.entity_id,

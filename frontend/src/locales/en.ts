@@ -5,6 +5,14 @@ import { crashEn } from "./crash";
 export const en = {
   ...crashEn,
   cameras: "Cameras",
+  detectorAlerts: {
+    smoke: "Smoke",
+    gas: "Gas",
+    carbon_monoxide: "Carbon monoxide",
+    safety: "Alert",
+  },
+  staleImage: (time: string) =>
+    `Refresh failed · Last image received at ${time}`,
   cameraLoading: "Loading image…",
   openings: "Openings",
   leaks: "Water leaks",
@@ -553,11 +561,8 @@ export const en = {
   lowBattery: (value: string) => `Battery ${value}`,
   lightsOn: (count: number) =>
     count === 0 ? "No lights on" : `${count} light${count === 1 ? "" : "s"} on`,
-  openingsClosed: (count: number) =>
-    `${count} opening${count === 1 ? "" : "s"} closed`,
   namedOpening: (name: string) => `${name} open`,
   openingsOpen: (count: number) => `${count} open`,
-  noLeak: "no leaks",
   leak: "leak detected",
   arm: "Arm",
   disarm: "Disarm",

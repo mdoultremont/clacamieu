@@ -1,6 +1,7 @@
 import type { RoomCard as RoomCardData } from "../room-card";
 import type { HassLike, ServiceAction } from "../types";
 import { useEnergyToday } from "../use-energy-today";
+import { RoomLargeCard } from "./room-large-card";
 import { RoomCard } from "./room-card";
 
 /** Today's energy for every plug in the rooms, read once for all their cards. */
@@ -28,16 +29,19 @@ export function RoomGrid({
 }) {
   return (
     <div className="grid grid-cols-2 gap-2">
-      {rooms.map((room) => (
-        <RoomCard
-          key={room.id}
-          room={room}
-          today={today}
-          language={language}
-          isBusy={isBusy}
-          onAction={onAction}
-        />
-      ))}
+      {rooms.map((room) => {
+        const Card = room.size === "large" ? RoomLargeCard : RoomCard;
+        return (
+          <Card
+            key={room.id}
+            room={room}
+            today={today}
+            language={language}
+            isBusy={isBusy}
+            onAction={onAction}
+          />
+        );
+      })}
     </div>
   );
 }

@@ -14,7 +14,10 @@ export function useCameraSnapshot(
   resolve?: (path: string) => string,
 ) {
   const [stamp, setStamp] = useState<number | null>(null);
-  const [good, setGood] = useState<string | null>(null);
+  const [good, setGood] = useState<{ url: string; received: number } | null>(
+    null,
+  );
+  const [staleSince, setStaleSince] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const failures = useRef(0);
@@ -24,6 +27,7 @@ export function useCameraSnapshot(
     if (!picture || !element) {
       setStamp(null);
       setGood(null);
+      setStaleSince(null);
       setUnavailable(false);
       setFailed(false);
       failures.current = 0;
@@ -79,7 +83,8 @@ export function useCameraSnapshot(
     const probe = new Image();
     probe.onload = () => {
       failures.current = 0;
-      setGood(latest);
+      setGood({ url: latest, received: Date.now() });
+      setStaleSince(null);
       setUnavailable(false);
       reschedule.current();
     };
@@ -94,27 +99,31 @@ export function useCameraSnapshot(
       probe.onerror = null;
     };
   }, [failed, latest, unavailable]);
-  const src = unavailable ? null : failed ? good : latest;
+  const src = unavailable ? null : failed ? (good?.url ?? null) : latest;
   return {
     /** What the image element shows, or null when there is nothing to fetch. */
     src,
+    staleSince,
     /** Whether a picture has loaded and is still on screen. */
     loaded: good !== null,
     /** The camera has no picture, or its first fetch failed. */
     unavailable: !source || unavailable,
     onLoad: () => {
       // The last good picture coming back after a miss is not a fresh fetch.
-      if (failed) return;
+      if (failed || !src) return;
       failures.current = 0;
-      setGood(src);
+      setGood({ url: src, received: Date.now() });
+      setStaleSince(null);
       reschedule.current();
     },
     onError: () => {
       if (!good || failed) setUnavailable(true);
       if (failed) {
         setGood(null);
+        setStaleSince(null);
         return;
       }
+      setStaleSince(good?.received ?? null);
       failures.current++;
       setFailed(true);
       reschedule.current();

@@ -65,40 +65,6 @@ export function buildHomeView(
   });
   const weather = index.domain.get("weather")?.[0];
   const outdoor = numeric(weather?.attributes.temperature);
-  const binarySensors = (index.domain.get("binary_sensor") ?? []).filter(
-    (entity) => visible(entity) && ["on", "off"].includes(entity.state),
-  );
-  const openings = binarySensors.filter((entity) =>
-    ["door", "window", "garage_door"].includes(
-      entity.attributes.device_class ?? "",
-    ),
-  );
-  const openCount = openings.filter((entity) => entity.state === "on").length;
-  const moisture = binarySensors.filter(
-    (entity) => entity.attributes.device_class === "moisture",
-  );
-  const safety = [
-    ...(openings.length
-      ? [
-          {
-            text: openCount
-              ? t.openingsOpen(openCount)
-              : t.openingsClosed(openings.length),
-            alert: openCount > 0,
-          },
-        ]
-      : []),
-    ...(moisture.length
-      ? [
-          {
-            text: moisture.some((entity) => entity.state === "on")
-              ? t.leak
-              : t.noLeak,
-            alert: moisture.some((entity) => entity.state === "on"),
-          },
-        ]
-      : []),
-  ];
   const elements = plugElements(hass, config);
   const plugs = plugReadings(hass).flatMap((plug) => {
     const element = elements.get(plug.id);
@@ -119,7 +85,7 @@ export function buildHomeView(
             : alarm.state.startsWith("armed") || alarm.state === "arming"
               ? "active"
               : "idle",
-          safety,
+          id: alarm.entity_id,
           action:
             alarm.attributes.code_format != null ||
             ![
@@ -148,7 +114,7 @@ export function buildHomeView(
           title: t.alarm.unavailable,
           status: t.unavailable,
           tone: "idle",
-          safety,
+          id: null,
           action: null,
         };
   };
@@ -223,7 +189,7 @@ export function buildHomeView(
           state: weather.state,
         }
       : null,
-    rooms: buildRoomCards(hass, config, controllers),
+    rooms: buildRoomCards(hass, config, controllers, "home"),
     lightsOn: rawRooms.reduce(
       (count, room) =>
         count +

@@ -555,35 +555,58 @@ describe("panel lifecycle and screens", () => {
     });
     expect(listeners.size).toBe(1);
   });
-  it("summarizes safety alerts on the Home alarm card and links to Security", async () => {
-    const hass = fixture();
-    for (const [id, state, attributes] of [
-      ["alarm_control_panel.example", "disarmed", { supported_features: 2 }],
-      ["binary_sensor.door", "on", { device_class: "door", friendly_name: "Patio door" }],
-      ["binary_sensor.leak", "on", { device_class: "moisture" }],
-    ] as const)
-      hass.states[id] = {
-        entity_id: id,
-        state,
-        attributes,
-        last_changed: "",
-        last_updated: "",
-        context: { id: "test", parent_id: null, user_id: null },
-      };
-    const panel = await mount(hass);
-    const tray = Array.from(
-      panel.shadowRoot!.querySelectorAll<HTMLElement>(".tray"),
-    ).find((element) => element.textContent?.includes("Alarm"))!;
-    const card = tray.querySelector("a")!;
-    expect(card.getAttribute("href")).toBe("/clacamieu/securite");
-    expect(tray.firstElementChild?.textContent).toBe(
-      "Patio door open · 1 leak detected",
-    );
-    expect(tray.firstElementChild?.className).toContain("text-destructive");
-    expect(tray.lastElementChild).toBe(card);
-    expect(card.querySelector("button")).toBeNull();
-    expect(hass.callService).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    "links urgent alerts to Security with alarm card %s",
+    async (withAlarm) => {
+      const hass = fixture();
+      for (const [id, state, attributes] of [
+        ["alarm_control_panel.example", "triggered", { supported_features: 2 }],
+        [
+          "binary_sensor.smoke",
+          "on",
+          { device_class: "smoke", friendly_name: "Hall" },
+        ],
+        [
+          "binary_sensor.gas",
+          "unknown",
+          { device_class: "gas", friendly_name: "Kitchen" },
+        ],
+        [
+          "binary_sensor.door",
+          "on",
+          { device_class: "door", friendly_name: "Patio door" },
+        ],
+        ["binary_sensor.leak", "on", { device_class: "moisture" }],
+      ] as const)
+        hass.states[id] = {
+          entity_id: id,
+          state,
+          attributes,
+          last_changed: "",
+          last_updated: "",
+          context: { id: "test", parent_id: null, user_id: null },
+        };
+      if (!withAlarm) delete hass.states["alarm_control_panel.example"];
+      const panel = await mount(hass);
+      const shadow = panel.shadowRoot!;
+      const link = shadow.querySelector(
+        'header a[href="/clacamieu/securite"]',
+      )!;
+      const urgent = link.querySelector('[role="alert"]')!;
+      expect(urgent.textContent).toContain("Smoke");
+      expect(urgent.textContent).toContain("Hall");
+      expect(urgent.textContent).toContain("1 leak detected");
+      expect(urgent.textContent).not.toContain("Kitchen");
+      expect(link.textContent).toContain("Kitchen");
+      expect(link.querySelector(".truncate")).toBeNull();
+      expect(shadow.textContent?.match(/1 leak detected/g)).toHaveLength(1);
+      if (withAlarm) {
+        expect(shadow.textContent?.match(/Alarm triggered/g)).toHaveLength(1);
+        expect(shadow.textContent).toContain("Patio door open");
+      }
+      expect(hass.callService).not.toHaveBeenCalled();
+    },
+  );
 });
 
 it("navigates to Security and emits a composed camera event from the panel", async () => {
